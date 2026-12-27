@@ -15,7 +15,8 @@ process.stdin.on('end', () => {
   }
 
   const looksLikeTest =
-    /\bjest\b/.test(cmd) || /\byarn\s+(test|workspace)\b/.test(cmd);
+    /\bjest\b/.test(cmd) ||
+    /\byarn\s+(test|workspace|turbo\s+run\s+test)\b/.test(cmd);
   const touchesDockerStore =
     /stores[\\/]redis|stores[\\/]postgres|@limitkit\/redis|@limitkit\/postgres/.test(
       cmd,

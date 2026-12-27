@@ -7,25 +7,25 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"C:/Users/MS/projects/limitkit/.claude/hooks/block-destructive-git.js\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-destructive-git.js\"",
             "if": "Bash(git *)",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "node \"C:/Users/MS/projects/limitkit/.claude/hooks/block-push-to-protected-branch.js\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-push-to-protected-branch.js\"",
             "if": "Bash(git push*)",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "node \"C:/Users/MS/projects/limitkit/.claude/hooks/changeset-reminder.js\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/changeset-reminder.js\"",
             "if": "Bash(gh pr create*)",
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "node \"C:/Users/MS/projects/limitkit/.claude/hooks/ensure-test-containers.js\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/ensure-test-containers.js\"",
             "timeout": 30
           }
         ]
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"C:/Users/MS/projects/limitkit/.claude/hooks/format-and-lint.js\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/format-and-lint.js\"",
             "timeout": 20
           }
         ]

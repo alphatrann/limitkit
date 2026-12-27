@@ -5,47 +5,55 @@ description: Turn on plan mode, explore the LimitKit monorepo, weigh architectur
 
 # limitkit-plan
 
-Planning workflow for the LimitKit monorepo (`packages/core`, `packages/stores/*`, `packages/adapters/*`). Produces a reviewed plan and a GitHub issue — no code changes.
+Produces an approved plan and a GitHub issue. No code changes.
 
 ## 1. Enter plan mode
 
-If not already in plan mode, call `EnterPlanMode` before exploring. Nothing in this skill should edit files.
+Call `EnterPlanMode` if you aren't already in it.
 
-## 2. Explore before proposing anything
+## 2. Ground the plan in the code
 
-Ground the plan in what actually exists, not assumptions:
+State the goal and the smallest change that meets it. Then read:
 
-- Read `ROADMAP.md` — check whether the request is already scoped there (Planned / Under consideration / Not planned). If it's an item already described there, reuse its stated design rather than re-deriving it, and note any deltas.
-- Read `CONTRIBUTING.md` for the interfaces new code must satisfy:
-  - Algorithms implement `Algorithm<TConfig>`; add `InMemoryCompatible<TState>` (`process(state, now, cost)`) for in-memory execution and/or `RedisCompatible` (`luaScript`, `getLuaArgs`) for Redis execution.
-  - Stores implement `Store` (`consume(key, algorithm, now, cost)`).
-- Look at the closest prior art for a similar change (e.g. `packages/stores/postgres` for a new store, `packages/adapters/express` for a new adapter) to match its shape — check its `src/` layout, `__tests__/` layout, and `package.json` scripts.
-- Check `packages/core/src/algorithms` if the change touches an algorithm, since `@limitkit/core` holds the shared pure reducer kernel that both memory and durable stores reuse (established in the Postgres store work — see `.changeset/add-postgres-store.md` for the precedent).
+- `ROADMAP.md`. If the item is there, start from its design and note where you differ. Check it against the code first, because shipped items can linger under "Planned".
+- The closest prior art: `packages/stores/postgres` for a store, `packages/adapters/express` for an adapter, `packages/integrations/ai` for an integration, `packages/core/src/kernel` plus one implementation per store for an algorithm.
+- `.claude/agents/limitkit-<package>.md` for each package involved. Each one lists that package's invariants.
 
-Use the `Explore` agent or `Grep`/`Glob` directly for this — don't guess at file locations.
+## 3. Find the blast radius
 
-## 3. Propose the architecture
+A change often breaks something a symbol search won't show:
 
-Cover, concretely:
+| If you change                                          | It also reaches                                                                                                                                    |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/src/types` (`Store`, `Algorithm`, results)       | Every store, both adapters, `http`, `otel`, and users' own stores. New members must be optional, as `Store.peek` is, or the change is breaking.    |
+| A reducer in `core/src/kernel`                         | Memory and Postgres call it. Redis has its own copy of the logic in Lua, which needs the same change by hand.                                      |
+| Sliding window (exact log)                             | It has no kernel. Memory, Redis, and Postgres each have a separate implementation.                                                                 |
+| `addConfigToKey`, or the fields of an algorithm config | Every stored key. Live Redis and Postgres counters reset once on upgrade, so the changeset must say so.                                            |
+| Lifecycle events                                       | `events.ts`, `observer.ts`, and `OBSERVER_METHOD` in `rate-limiter.ts`, then `@limitkit/otel`.                                                     |
+| `packages/adapters/http`                               | Express bundles it and Nest copies it in at build time, so both ship the change.                                                                   |
+| `stores/postgres/sql/001_init.sql`                     | `buildInitSql` in `schema.ts` repeats the DDL. Existing databases also need a migration, because `CREATE TABLE IF NOT EXISTS` won't alter a table. |
 
-- **Which package(s)** are new vs. modified (new `packages/stores/<name>` or `packages/adapters/<name>`, or changes inside `core`).
-- **Atomicity/consistency approach**, if a store: per-algorithm strategy (e.g. single `INSERT ... ON CONFLICT DO UPDATE` for fixed/sliding-window-counter, `SELECT ... FOR UPDATE` for token bucket/GCRA, one-row-per-request for sliding window exact log — mirror the reasoning in `ROADMAP.md`'s Postgres section for the specific algorithm involved).
-- **Public API surface** and whether it's a breaking change (affects changeset bump level later).
-- **Test plan**: where tests live per `CONTRIBUTING.md`'s conventions, and whether the package needs the shared Docker containers in `compose.test.yml` (Redis/Postgres-backed packages run `jest --runInBand` because containers are shared state).
-- **Docs to update**: package README, root `README.md`, `CONTRIBUTING.md` if a new interface pattern is introduced, `ROADMAP.md` to move/close the relevant item.
+Then name the one fact the change is safe because of ("the script writes nothing when `shouldConsume` is 0"), and the test that would prove it.
 
-## 4. Get the plan approved
+## 4. Compare two shapes
 
-Call `ExitPlanMode` with the plan before doing anything else. Do not file an issue on an unapproved plan.
+Start with the data: what state is stored per key, and who owns it. Sketch two different designs as types and signatures, not prose. Pick the one where each piece of state has one owner and callers need to know least. Decline scope that doesn't earn its place, and say so.
 
-## 5. File the plan as a GitHub issue
+The plan covers:
 
-Once approved:
+- **Packages** touched or added, and the agent that owns each.
+- **Public API**, and whether it breaks anyone. This sets the changeset bump.
+- **Atomicity**, for a store: how a read-modify-write stays safe under concurrent requests for one key. Redis uses one Lua script. Postgres locks one anchor row per transaction.
+- **Tests**: the behavior each one proves, and which need the containers in `compose.test.yml`.
+- **Order**: small steps that each end in a passing check. Core goes first, then stores, then adapters and integrations.
+- **Docs** to update.
 
-- Prefer `gh issue create` (the `gh` CLI is already authenticated in this environment). Fall back to `mcp__github__create_issue` only if `gh` is unavailable.
-- Title style matches merged PR titles in this repo, e.g. `feat: add PostgreSQL store (@limitkit/postgres)`.
-- Apply existing labels where they fit: `enhancement`, `bug`, `documentation`, `good first issue`, `help wanted` (see `gh label list` for the full set — don't invent new labels).
-- Body structure: Motivation, Design (the architecture from step 3), Files touched, Test plan, Open questions.
-- If the item came from `ROADMAP.md`, link/quote the relevant section instead of duplicating it.
+## 5. Get approval, then file the issue
 
-Creating an issue is visible to others — confirm the title/body with the user before running the create command, unless they've already explicitly approved filing it as part of approving the plan.
+Call `ExitPlanMode` with the plan. After approval, file it with `gh issue create`:
+
+- Title in the style of merged PRs, e.g. `feat: add PostgreSQL store (@limitkit/postgres)`.
+- Labels from `gh label list`. Don't invent new ones.
+- Body: Motivation, Design, Blast radius, Files touched, Test plan, Open questions. Link the `ROADMAP.md` section rather than copying it.
+
+An issue is public. Show the user the title and body first, unless they already approved filing it.
