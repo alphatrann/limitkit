@@ -1,5 +1,6 @@
 import { LeakyBucket } from '@limitkit/core';
 import { RedisCompatible } from '../types';
+import { assertCostWithinLimit } from '../utils';
 
 /**
  * Redis implementation of the Policing Token Bucket rate limiting algorithm.
@@ -114,6 +115,7 @@ export class RedisLeakyBucket extends LeakyBucket implements RedisCompatible {
     cost: number,
     shouldConsume: boolean = true,
   ): string[] {
+    assertCostWithinLimit(cost, this.limit);
     const args = [
       now.toString(),
       this.config.leakRate.toString(),

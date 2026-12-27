@@ -1,5 +1,6 @@
 import { SlidingWindow } from '@limitkit/core';
 import { RedisCompatible } from '../types';
+import { assertCostWithinLimit } from '../utils';
 
 /**
  * Redis implementation of the Sliding Window rate limiting algorithm.
@@ -138,6 +139,7 @@ export class RedisSlidingWindow
     cost: number,
     shouldConsume: boolean = true,
   ): string[] {
+    assertCostWithinLimit(cost, this.limit);
     const args = [
       now.toString(),
       (this.config.window * 1000).toString(),

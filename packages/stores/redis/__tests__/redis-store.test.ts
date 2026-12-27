@@ -12,7 +12,7 @@ import {
   RedisShapingLeakyBucket,
 } from '../src';
 
-import { Algorithm } from '@limitkit/core';
+import { Algorithm, BadArgumentsException } from '@limitkit/core';
 
 describe('RedisStore Integration', () => {
   let redis: RedisClientType;
@@ -91,6 +91,31 @@ describe('RedisStore Integration', () => {
       expect(typeof result.availableAt).toBe('number');
     else expect(typeof result.availableAt).toBe('undefined');
   });
+
+  /**
+   * ---------------------------------------------------------
+   * Cost Above The Limit
+   * ---------------------------------------------------------
+   */
+
+  it.each(algorithms)(
+    'should throw and write nothing when cost exceeds the limit of %p',
+    async (algo) => {
+      const key = 'store-cost-over-limit';
+      const now = 1_000_000;
+
+      await expect(
+        store.consume(key, algo, now, algo.limit + 1),
+      ).rejects.toThrow(BadArgumentsException);
+      await expect(store.peek(key, algo, now, algo.limit + 1)).rejects.toThrow(
+        BadArgumentsException,
+      );
+      expect(await redis.dbSize()).toBe(0);
+
+      const atLimit = await store.consume(key, algo, now, algo.limit);
+      expect(atLimit.allowed).toBe(true);
+    },
+  );
 
   /**
    * ---------------------------------------------------------

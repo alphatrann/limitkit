@@ -1,5 +1,6 @@
 import { TokenBucket } from '@limitkit/core';
 import { RedisCompatible } from '../types';
+import { assertCostWithinLimit } from '../utils';
 
 /**
  * Redis implementation of the Token Bucket rate limiting algorithm.
@@ -111,6 +112,7 @@ export class RedisTokenBucket extends TokenBucket implements RedisCompatible {
     cost: number,
     shouldConsume: boolean = true,
   ): string[] {
+    assertCostWithinLimit(cost, this.limit);
     const args = [
       now.toString(),
       this.config.refillRate.toString(),
