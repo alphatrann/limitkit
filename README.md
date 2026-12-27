@@ -2,30 +2,28 @@
 
 **Declarative rate limiting for Node.js.**
 
-Most rate limiters give you primitives. LimitKit gives you a system — define your rules in one place, pass context, get a decision.
+Define your rules in one place, pass in a context object, and get back a decision.
 
 ## Table of Contents
 
 - [Why LimitKit?](#why-limitkit)
 - [Installation](#installation)
-- [Quick Example](#quick-example)
+- [Quick example](#quick-example)
 - [How it works](#how-it-works)
-- [Core Concepts](#core-concepts)
+- [Core concepts](#core-concepts)
 - [Policies](#policies)
-- [Real-World Example](#real-world-example)
+- [Real-world example](#real-world-example)
 - [Packages](#packages)
-- [Common Recipes](#common-recipes)
+- [Common recipes](#common-recipes)
 - [AI / LLM rate limiting](#ai--llm-rate-limiting)
 - [Extending LimitKit](#extending-limitkit)
 - [Comparisons](#comparisons)
 - [Contributing](#contributing)
 - [License](#license)
 
----
-
 ## Why LimitKit?
 
-Rate limiting grows messy as your app grows. Here's what that looks like:
+Rate limiting code gets messy as your app grows:
 
 ```ts
 app.use(async (req, res, next) => {
@@ -55,7 +53,7 @@ app.use(async (req, res, next) => {
 });
 ```
 
-Every new rule means another limiter instance, another conditional, another place to keep in sync.
+Every new rule adds another limiter instance, another conditional, and another place to keep in sync.
 
 LimitKit replaces this with a schema of rules and a single `consume` call:
 
@@ -101,9 +99,7 @@ app.use(async (req, res, next) => {
 });
 ```
 
-All rules in one place. No nested conditionals. Adding a rule doesn't touch existing ones.
-
----
+The rules sit in one array with no nested conditionals, and adding one doesn't touch the others.
 
 ## Installation
 
@@ -113,9 +109,7 @@ npm install @limitkit/core @limitkit/memory
 
 See [Packages](#packages) for all available packages.
 
----
-
-## Quick Example
+## Quick example
 
 ```ts
 import { RateLimiter } from '@limitkit/core';
@@ -149,8 +143,6 @@ if (!result.allowed) {
 
 > Each rule keeps its own counter, scoped by its `name`, so two rules can share a raw key without clashing. Give rules the same `bucket` to make them draw down one shared quota.
 
----
-
 ## How it works
 
 <p align="center">
@@ -158,13 +150,11 @@ if (!result.allowed) {
     alt="A single consume() call: a context object flows into the RateLimiter, which walks each rule — resolving a key, a policy, and a cost, then checking the store — and returns a result. Every step also emits a lifecycle event to any observers." />
 </p>
 
-You hand `consume()` a context object. The limiter walks its rules in order, and for each one it first checks whether the rule applies (`when`), then works out _who_ to limit (the key), _how_ to limit them (the policy), and _how much_ this request costs, then checks the store. A rule whose `when` is falsy is skipped outright — nothing else about it is resolved. The first rule to reject ends the walk — the rules after it are never touched. What comes back tells you whether the request is allowed, which rule stopped it, and where every rule that ran now stands.
+You hand `consume()` a context object. The limiter walks its rules in order, and for each one it first checks whether the rule applies (`when`), then works out _who_ to limit (the key), _how_ to limit them (the policy), and _how much_ this request costs, then checks the store. A rule whose `when` is falsy is skipped, and nothing else about it is resolved. The first rule to reject ends the walk, so the rules after it are never touched. What comes back tells you whether the request is allowed, which rule stopped it, and where every rule that ran now stands.
 
 A `when`, a key, a policy, or a cost can each be a plain value or a function, sync or async. So a rule can look a user's plan up mid-evaluation and choose its limit from that.
 
----
-
-## Core Concepts
+## Core concepts
 
 A rule has two required fields and three optional ones:
 
@@ -175,42 +165,39 @@ A rule has two required fields and three optional ones:
 | Field    | Type                              | Description                                                                                                                           |
 | -------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`   | `string`                          | Unique identifier. Appears in `result.failedRule` when this rule is exceeded, and is the rule's storage scope unless `bucket` is set. |
-| `key`    | `string \| (ctx) => string`       | Who to limit — IP, user ID, a global constant, anything. Can be async.                                                                |
+| `key`    | `string \| (ctx) => string`       | Who to limit: an IP, a user ID, a global constant, anything. Can be async.                                                            |
 | `policy` | `Algorithm \| (ctx) => Algorithm` | Which algorithm to apply. Can be dynamic (e.g., different limits per plan).                                                           |
-| `cost`   | `number \| (ctx) => number`       | Weight per request (default: `1`). `0` is an inert probe — evaluated and reported, but never rejects and never advances state.        |
+| `cost`   | `number \| (ctx) => number`       | Weight per request (default: `1`). `0` is an inert probe: evaluated and reported, but it never rejects or advances state.             |
 | `bucket` | `string`                          | Storage scope. Rules sharing a `bucket` draw down one quota; defaults to `name`, which keeps each rule independent.                   |
-| `when`   | `boolean \| (ctx) => boolean`     | Whether the rule applies (default: `true`). Falsy skips it entirely — no key/policy/cost, no store call, absent from `result.rules`.  |
-
----
+| `when`   | `boolean \| (ctx) => boolean`     | Whether the rule applies (default: `true`). Falsy skips it entirely: no key/policy/cost, no store call, absent from `result.rules`.   |
 
 ## Policies
 
-Algorithms are imported from the store package (`@limitkit/memory` or `@limitkit/redis`), not from `@limitkit/core`. The algorithm and the store must come from the same package.
+Algorithms are imported from the store package (`@limitkit/memory`, `@limitkit/redis`, or `@limitkit/postgres`), not from `@limitkit/core`. The algorithm and the store must come from the same package.
 
-| Algorithm              | Signature                                    | Best for                                                          |
-| ---------------------- | -------------------------------------------- | ----------------------------------------------------------------- |
-| Fixed Window           | `fixedWindow({ window, limit })`             | Simplest option. Fast, O(1) state. Allows boundary bursts.        |
-| Sliding Window         | `slidingWindow({ window, limit })`           | Accurate per-request tracking. No boundary bursts.                |
-| Sliding Window Counter | `slidingWindowCounter({ window, limit })`    | Approximation of sliding window with lower memory overhead.       |
-| Token Bucket           | `tokenBucket({ capacity, refillRate })`      | Smooth limiting that tolerates short bursts.                      |
-| Leaky Bucket           | `leakyBucket({ capacity, leakRate })`        | Drops requests above the leak rate. Inverse of token bucket.      |
-| Leaky Bucket (shaping) | `shapingLeakyBucket({ capacity, leakRate })` | Delays instead of dropping. Returns `availableAt` for scheduling. |
-| GCRA                   | `gcra({ burst, interval })`                  | Precise, low-memory rate limiting derived from telecom standards. |
+| Algorithm              | Signature                                    | Best for                                                              |
+| ---------------------- | -------------------------------------------- | --------------------------------------------------------------------- |
+| Fixed Window           | `fixedWindow({ window, limit })`             | Simplest option. Fast, O(1) state. Allows boundary bursts.            |
+| Sliding Window         | `slidingWindow({ window, limit })`           | Accurate per-request tracking. No boundary bursts.                    |
+| Sliding Window Counter | `slidingWindowCounter({ window, limit })`    | Approximation of sliding window with lower memory overhead.           |
+| Token Bucket           | `tokenBucket({ capacity, refillRate })`      | Smooth limiting that tolerates short bursts.                          |
+| Leaky Bucket           | `leakyBucket({ capacity, leakRate })`        | Drops requests above the leak rate. Inverse of token bucket.          |
+| Leaky Bucket (shaping) | `shapingLeakyBucket({ capacity, leakRate })` | Delays until its queue is full. Returns `availableAt` for scheduling. |
+| GCRA                   | `gcra({ burst, interval })`                  | Precise, low-memory rate limiting derived from telecom standards.     |
 
 ### Traffic shaping
 
-`shapingLeakyBucket` never rejects — it tells you _when_ a request can safely run. Use it for job queues to absorb backpressure without dropping work:
+`shapingLeakyBucket` delays requests instead of dropping them: `availableAt` tells you _when_ each one can safely run. It rejects only when its queue is full, so check `allowed` before you schedule a job:
 
 ```ts
 const result = await limiter.consume(ctx);
+if (!result.allowed) throw new Error('Queue is full');
 setTimeout(() => handleJob(), result.rules[0].availableAt - Date.now());
 ```
 
----
+## Real-world example
 
-## Real-World Example
-
-Public and authenticated routes have different contexts — `req.user` is undefined on public routes. A `when` predicate keeps the authenticated rules dormant on public requests, so one limiter and one rule set cover both:
+Public and authenticated routes have different contexts: `req.user` is undefined on public routes. A `when` predicate keeps the authenticated rules dormant on public requests, so one limiter and one rule set cover both:
 
 ```ts
 const limiter = new RateLimiter({
@@ -255,9 +242,7 @@ const limiter = new RateLimiter({
 });
 ```
 
-On a public request the last three rules resolve nothing, touch no store, and never appear in `result.rules` — there's no second limiter to build and no branch at the call site. (Rule arrays still compose with `[...a, ...b]` when you'd rather keep sets in separate modules.)
-
----
+On a public request the last three rules resolve nothing, touch no store, and never appear in `result.rules`, so you don't need a second limiter or a branch at the call site. (Rule arrays still compose with `[...a, ...b]` when you'd rather keep sets in separate modules.)
 
 ## Packages
 
@@ -266,21 +251,20 @@ On a public request the last three rules resolve nothing, touch no store, and ne
     alt="@limitkit/core sits at the centre. Entry points (Express, Nest, or a direct consume() call) feed it. Stores hold quota state, algorithms compute the limiting, observers receive lifecycle events, and @limitkit/ai turns token budgets into a policy — each one a separate, optional package plugging into an interface core defines." />
 </p>
 
-`@limitkit/core` is the engine. Everything else is optional and connects through an interface core defines — the store, the algorithms, the framework adapter, the observers. You can replace any one of them without touching the rest.
+`@limitkit/core` is the engine. Everything else is optional. The store, algorithms, framework adapter, and observers each connect through an interface core defines, and you can replace any one of them without touching the rest.
 
-| Package                                                      | Role                                   | Status                |
-| ------------------------------------------------------------ | -------------------------------------- | --------------------- |
-| [`@limitkit/core`](./packages/core/README.md)                | Orchestration engine                   | Required              |
-| [`@limitkit/redis`](./packages/stores/redis/README.md)       | Redis-backed atomic policies           | Production            |
-| [`@limitkit/postgres`](./packages/stores/postgres/README.md) | Postgres-backed durable policies       | Production            |
-| [`@limitkit/memory`](./packages/stores/memory/README.md)     | In-memory policies                     | Development / testing |
-| [`@limitkit/express`](./packages/adapters/express/README.md) | Express middleware                     | Optional              |
-| [`@limitkit/nest`](./packages/adapters/nest/README.md)       | NestJS guard and decorators            | Optional              |
-| [`@limitkit/ai`](./packages/integrations/ai/README.md)       | LLM token budgets and usage extraction | Optional              |
+| Package                                                             | Role                                   | Status                |
+| ------------------------------------------------------------------- | -------------------------------------- | --------------------- |
+| [`@limitkit/core`](./packages/core/README.md)                       | Orchestration engine                   | Required              |
+| [`@limitkit/redis`](./packages/stores/redis/README.md)              | Redis-backed atomic policies           | Production            |
+| [`@limitkit/postgres`](./packages/stores/postgres/README.md)        | Postgres-backed durable policies       | Production            |
+| [`@limitkit/memory`](./packages/stores/memory/README.md)            | In-memory policies                     | Development / testing |
+| [`@limitkit/express`](./packages/adapters/express/README.md)        | Express middleware                     | Optional              |
+| [`@limitkit/nest`](./packages/adapters/nest/README.md)              | NestJS guard and decorators            | Optional              |
+| [`@limitkit/ai`](./packages/integrations/ai/README.md)              | LLM token budgets and usage extraction | Optional              |
+| [`@limitkit/otel`](./packages/integrations/observability/README.md) | OpenTelemetry traces and metrics       | Optional              |
 
----
-
-## Common Recipes
+## Common recipes
 
 ### Login protection
 
@@ -319,7 +303,7 @@ Apply different policies per subscription tier:
 
 ### Rules that only apply sometimes
 
-Use `when` to gate a rule on the context — an authenticated route, a feature flag, a specific path — without a second limiter or a branch at the call site:
+Use `when` to apply a rule only in some contexts, such as an authenticated route, a feature flag, or a specific path:
 
 ```ts
 {
@@ -332,7 +316,7 @@ Use `when` to gate a rule on the context — an authenticated route, a feature f
 
 ### One quota, several rules
 
-Give rules the same `bucket` when they must share a single allowance — here reads and writes drain the same per-tenant budget:
+Give rules the same `bucket` when they must share a single allowance. Here, reads and writes drain the same per-tenant budget:
 
 ```ts
 { name: "tenant-reads",  bucket: "tenant", key: (c) => "t:" + c.tenantId, cost: 1, policy: tokenBucket({ refillRate: 10, capacity: 600 }) }
@@ -345,30 +329,40 @@ An entry in `rules` can be a group instead of a rule. The top-level array is an 
 
 ```ts
 rules: [
-  { name: "global", key: "global", policy: fixedWindow({ window: 1, limit: 1000 }) },
   {
-    mode: "any",
-    name: "quota", // reported as failedRule if every child rejects
+    name: 'global',
+    key: 'global',
+    policy: fixedWindow({ window: 1, limit: 1000 }),
+  },
+  {
+    mode: 'any',
+    name: 'quota', // reported as failedRule if every child rejects
     rules: [
-      { name: "per-user", key: (c) => "u:" + c.userId, policy: tokenBucket({ refillRate: 5, capacity: 100 }) },
-      { name: "per-org",  key: (c) => "o:" + c.orgId,  policy: tokenBucket({ refillRate: 50, capacity: 1000 }) },
+      {
+        name: 'per-user',
+        key: (c) => 'u:' + c.userId,
+        policy: tokenBucket({ refillRate: 5, capacity: 100 }),
+      },
+      {
+        name: 'per-org',
+        key: (c) => 'o:' + c.orgId,
+        policy: tokenBucket({ refillRate: 50, capacity: 1000 }),
+      },
     ],
   },
-]
+];
 ```
 
-- `all` � every child must allow; stops at the first reject (the default behaviour).
-- `any` � allowed if any child allows, rejected only if every child rejects. Every child is still evaluated, so each one consumes � use `when` on a child for a lazy fallback.
+- `all`: every child must allow. Stops at the first reject (the default behaviour).
+- `any`: allowed if any child allows, rejected only if every child rejects. Every child is still evaluated, so each one consumes. Use `when` on a child for a lazy fallback.
 - Groups nest, and take an optional `when`. Children skipped by `when` are neutral; a group with nothing evaluated allows.
 - `result.rules` stays flat (every evaluated rule, in order). `failedRule` is the group's `name`, or the first rejected child if the group is unnamed.
-
----
 
 ## AI / LLM rate limiting
 
 A request is a poor unit for an LLM API: one call can cost a hundred tokens or a hundred thousand, and a frontier model's tokens can cost twenty times a small model's. [`@limitkit/ai`](./packages/integrations/ai/README.md) budgets by what a call actually costs.
 
-It reads token counts out of a provider response and turns a budget into the token-bucket policy that expresses it. It depends only on `@limitkit/core` — responses are read structurally, so no provider SDK is needed.
+It reads token counts out of a provider response and turns a budget into the token-bucket policy that expresses it. It depends only on `@limitkit/core`. Responses are read structurally, so you don't need a provider SDK.
 
 ```ts
 import { RateLimiter } from '@limitkit/core';
@@ -405,11 +399,11 @@ const result = await limiter.consume({ userId, tokens: usage.totalTokens });
 }
 ```
 
-This is not cosmetic. OpenAI counts cached prompt tokens inside `prompt_tokens`; Anthropic's `input_tokens` **excludes** them. Charging the raw field from both silently undercounts every cached Anthropic call.
+The normalization matters because OpenAI counts cached prompt tokens inside `prompt_tokens`, while Anthropic's `input_tokens` **excludes** them. Charging the raw field from both silently undercounts every cached Anthropic call.
 
 ### Weighting by model
 
-One budget can govern a whole model lineup — spend it on many cheap calls or a few expensive ones:
+One budget can cover a whole model lineup. Users can spend it on many cheap calls or a few expensive ones:
 
 ```ts
 cost: modelWeightedCost({
@@ -422,17 +416,15 @@ cost: modelWeightedCost({
 
 ### A budget can only refuse the next call, not this one
 
-Token counts don't exist until the model has answered, so charging afterwards can't refuse the call that overran — it can only refuse the next one. [`examples/llm-gateway`](./examples/llm-gateway) is a working gateway built on that reality, layering a per-IP limit and a per-plan burst limit (which run before the call and can refuse it outright) with a per-user token budget (which can't). A reserve/commit API that would let the budget check close that gap is proposed in [issue #27](https://github.com/alphatrann/limitkit/issues/27).
-
----
+Token counts don't exist until the model has answered, so charging afterwards can only refuse the next call, not the one that overran. [`examples/llm-gateway`](./examples/llm-gateway) is a working gateway that deals with this by layering a per-IP limit and a per-plan burst limit (which run before the call and can refuse it outright) with a per-user token budget (which can't). A reserve/commit API that would let the budget check close that gap is proposed in [issue #27](https://github.com/alphatrann/limitkit/issues/27).
 
 ## Extending LimitKit
 
-Most of LimitKit is an interface with a default implementation behind it. When a default doesn't fit, you implement the interface — no forks, no monkey-patching.
+Most of LimitKit is an interface with a default implementation behind it. When a default doesn't fit, implement the interface yourself.
 
 ### A custom algorithm
 
-An algorithm is a small class: hold a config, validate it, and compute the next state from the previous one. Here is a "cooldown" — one request passes, then a fixed quiet period before the next:
+An algorithm is a small class that holds a config, validates it, and computes the next state from the previous one. This "cooldown" lets one request pass, then enforces a fixed quiet period before the next:
 
 ```ts
 import type { Algorithm, RateLimitRuleResult } from '@limitkit/core';
@@ -479,7 +471,7 @@ It then drops into a rule like any built-in policy:
 { name: 'contact-form', key: (ctx) => 'ip:' + ctx.ip, policy: cooldown(30) }
 ```
 
-`process()` is the in-memory contract. A Redis or Postgres algorithm implements that store's contract instead — usually a Lua script or a SQL statement, so the read-modify-write stays atomic under concurrency.
+`process()` is the in-memory contract. A Redis or Postgres algorithm implements that store's contract instead, usually with a Lua script or a SQL statement, so the read-modify-write stays atomic under concurrency.
 
 ### A custom observer
 
@@ -509,23 +501,17 @@ const limiter = new RateLimiter({
 
 See [`examples/observability`](./examples/observability) for a running service that wires an observer to OpenTelemetry.
 
----
-
 ## Comparisons
 
-[`express-rate-limit`](https://github.com/express-rate-limit/express-rate-limit) is the right choice for simple, Express-specific rate limiting — one global or per-IP limit as middleware, minimal setup.
+[`express-rate-limit`](https://github.com/express-rate-limit/express-rate-limit) is the right choice for simple, Express-specific rate limiting: one global or per-IP limit as middleware, with minimal setup.
 
-[`rate-limiter-flexible`](https://github.com/animir/node-rate-limiter-flexible) covers more storage backends and is solid for imperative use — you instantiate a limiter per strategy and call each one manually.
+[`rate-limiter-flexible`](https://github.com/animir/node-rate-limiter-flexible) covers more storage backends and is solid for imperative use, where you instantiate a limiter per strategy and call each one manually.
 
-LimitKit is for when you outgrow the imperative model: multiple overlapping rules, dynamic policies per context, weighted request costs, and plan-based limits. The difference is whether you're writing middleware logic or declaring a rule set.
-
----
+LimitKit is for when you outgrow the imperative model because you have multiple overlapping rules, dynamic policies per context, weighted request costs, or plan-based limits. You declare a rule set instead of writing middleware logic.
 
 ## Contributing
 
 Contributions are welcome. Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) for development guidelines.
-
----
 
 ## License
 

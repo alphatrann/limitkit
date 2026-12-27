@@ -1,24 +1,19 @@
 # Contributing to LimitKit
 
-Thank you for your interest in contributing to **LimitKit**!
-We welcome contributions of all kinds including bug fixes, documentation improvements, new algorithms, and performance optimizations.
+Thanks for your interest in contributing to LimitKit! We welcome contributions of all kinds, including bug fixes, documentation improvements, new algorithms, and performance optimizations.
 
----
+# Table of contents
 
-# Table of Contents
-
-- [Getting Started](#getting-started)
-- [Development Setup](#development-setup)
-- [Project Structure](#project-structure)
-- [Coding Guidelines](#coding-guidelines)
-- [Adding New Algorithms](#adding-new-algorithms)
-- [Adding New Stores](#adding-new-stores)
+- [Getting started](#getting-started)
+- [Development setup](#development-setup)
+- [Project structure](#project-structure)
+- [Coding guidelines](#coding-guidelines)
+- [Adding new algorithms](#adding-new-algorithms)
+- [Adding new stores](#adding-new-stores)
 - [Testing](#testing)
-- [Submitting a Pull Request](#submitting-a-pull-request)
+- [Submitting a pull request](#submitting-a-pull-request)
 
----
-
-# Getting Started
+# Getting started
 
 Before contributing, please:
 
@@ -26,9 +21,7 @@ Before contributing, please:
 2. Open an **issue** for major features before implementing them.
 3. Fork the repository and create a new branch for your changes.
 
----
-
-# Development Setup
+# Development setup
 
 Clone the repository:
 
@@ -55,13 +48,9 @@ Run tests:
 yarn test
 ```
 
----
+# Project structure
 
-# Project Structure
-
-LimitKit is organized as a **modular monorepo**.
-
-Tech Stack:
+LimitKit is a modular monorepo built with:
 
 - Yarn Workspace
 - Turborepo
@@ -95,21 +84,31 @@ packages/
 │   ├───src/
 │   │   ├───algorithms/
 │   │   ├───exceptions/
+│   │   ├───kernel/
 │   │   ├───types/
 │   │   └───utils/
 │   ├───__mocks__/
 │   └───__tests__/
 ├───integrations/
-│   └───ai/
+│   ├───ai/
+│   │   ├───src/
+│   │   │   ├───budgets/
+│   │   │   ├───cost/
+│   │   │   ├───extractors/
+│   │   │   ├───types/
+│   │   │   └───utils/
+│   │   └───__tests__/
+│   └───observability/      # published as @limitkit/otel
 │       ├───src/
-│       │   ├───budgets/
-│       │   ├───cost/
-│       │   ├───extractors/
-│       │   ├───types/
-│       │   └───utils/
 │       └───__tests__/
 └───stores/
     ├───memory/
+    │   ├───src/
+    │   │   ├───algorithms/
+    │   │   └───types/
+    │   └───__tests__/
+    ├───postgres/
+    │   ├───sql/
     │   ├───src/
     │   │   ├───algorithms/
     │   │   └───types/
@@ -120,16 +119,18 @@ packages/
         │   └───types/
         └───__tests__/
 
-examples/
-└───llm-gateway/          # private, not published
+examples/                   # private, not published
+├───llm-gateway/
+│   └───src/
+└───observability/
     └───src/
 ```
 
 There are three package categories, and a new package belongs to exactly one:
 
-- **`stores/`** — persist rate limit state. Implement `Store`.
-- **`adapters/`** — bind LimitKit to a web framework.
-- **`integrations/`** — everything else that makes LimitKit easier to use with a
+- **`stores/`** persist rate limit state. They implement `Store`.
+- **`adapters/`** bind LimitKit to a web framework.
+- **`integrations/`** hold everything else that makes LimitKit easier to use with a
   specific ecosystem without being a store or an adapter. `@limitkit/ai` is the
   first: it turns LLM provider responses into rule costs. An integration depends
   on `@limitkit/core` and **not** on a store package, so it stays usable with
@@ -150,9 +151,7 @@ Store
 Algorithm
 ```
 
----
-
-# Coding Guidelines
+# Coding guidelines
 
 Please follow these conventions:
 
@@ -162,7 +161,7 @@ Please follow these conventions:
 - Avoid `any` where possible
 - Prefer **interfaces for public APIs**
 
-### Code Style
+### Code style
 
 - Files and folders are named in **kebab case**
 - Use descriptive variable names
@@ -178,7 +177,7 @@ Example:
 consume(context: Request): Promise<ConsumeResult>
 ```
 
-### Formatting and Linting
+### Formatting and linting
 
 Prettier and ESLint (`eslint.config.mjs`, `.prettierrc.json`) are configured at the repo root and cover every package:
 
@@ -189,17 +188,11 @@ yarn format         # prettier --write .
 yarn format:check    # prettier --check .
 ```
 
-`yarn typecheck` (`tsc --noEmit` per package via turbo) and `yarn lint` both run in CI (`.github/workflows/ci.yml`) on every PR. `@typescript-eslint/no-explicit-any` is a warning, not an error — acceptable for generic store/client interfaces.
+`yarn typecheck` (`tsc --noEmit` per package via turbo) and `yarn lint` both run in CI (`.github/workflows/ci.yml`) on every PR. `@typescript-eslint/no-explicit-any` is a warning, not an error, and is acceptable for generic store/client interfaces.
 
----
+# Adding new algorithms
 
-# Adding New Algorithms
-
-LimitKit is designed to support **custom rate limiting algorithms**.
-
-Algorithms must implement the `Algorithm` interface.
-
-Example:
+LimitKit supports custom rate limiting algorithms. They must implement the `Algorithm` interface:
 
 ```ts
 export class MyAlgorithm implements Algorithm<MyConfig> {
@@ -213,7 +206,7 @@ export class MyAlgorithm implements Algorithm<MyConfig> {
 }
 ```
 
-If the algorithm supports in-memory execution, it may also implement the `InMemoryCompatible<TState>`.
+If the algorithm supports in-memory execution, it may also implement `InMemoryCompatible<TState>`:
 
 ```ts
 class MyInMemoryAlgorithm
@@ -236,9 +229,7 @@ class MyInMemoryAlgorithm
 }
 ```
 
-If the algorithm supports **Redis execution**, it may also implement `RedisCompatible`.
-
-Example:
+If the algorithm supports Redis execution, it may also implement `RedisCompatible`:
 
 ```ts
 class MyRedisAlgorithm implements RedisCompatible {
@@ -252,15 +243,9 @@ class MyRedisAlgorithm implements RedisCompatible {
 }
 ```
 
----
+# Adding new stores
 
-# Adding New Stores
-
-Stores control how rate limiting state is persisted.
-
-To implement a custom store, implement the `Store` interface.
-
-Example:
+Stores control how rate limiting state is persisted. To write a custom one, implement the `Store` interface:
 
 ```ts
 export class MyStore implements Store {
@@ -284,11 +269,9 @@ Stores can integrate with systems like:
 - MongoDB
 - Cloudflare KV
 
----
-
 # Testing
 
-All contributions must include **tests** where appropriate.
+All contributions must include tests where appropriate.
 
 Run tests:
 
@@ -319,7 +302,7 @@ __tests__/
   sliding-window.test.ts
 ```
 
-For NestJS adapter, unit and integration test files are next to the business logic file.
+In the NestJS adapter, unit and integration tests sit next to the file they test:
 
 ```
 guards/
@@ -327,7 +310,7 @@ guards/
   limit.guard.ts
 ```
 
-whereas e2e tests are in a dedicated tests/ folder (in libs/limit/ directory)
+E2e tests go in a dedicated `tests/` folder inside `libs/limit/`:
 
 ```
 libs/limit/
@@ -335,9 +318,7 @@ libs/limit/
   tests/
 ```
 
----
-
-# Submitting a Pull Request
+# Submitting a pull request
 
 1. Fork the repository
 2. Create a new branch
@@ -360,9 +341,7 @@ git push origin feature/my-feature
 
 5. Open a **Pull Request** on GitHub
 
----
-
-# Pull Request Guidelines
+# Pull request guidelines
 
 Please ensure:
 
@@ -380,16 +359,8 @@ docs: update README examples
 test: add middleware tests
 ```
 
----
-
-# Code of Conduct
+# Code of conduct
 
 Please be respectful and constructive in discussions.
 
 This project aims to foster a welcoming and inclusive environment for all contributors.
-
----
-
-# Thank You
-
-Your contributions help improve **LimitKit** and make it more useful for the community.

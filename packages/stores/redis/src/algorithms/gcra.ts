@@ -1,5 +1,6 @@
 import { GCRA } from '@limitkit/core';
 import { RedisCompatible } from '../types';
+import { assertCostWithinLimit } from '../utils';
 
 /**
  * Redis implementation of the GCRA (Generic Cell Rate Algorithm).
@@ -103,6 +104,7 @@ export class RedisGCRA extends GCRA implements RedisCompatible {
     cost: number,
     shouldConsume: boolean = true,
   ): string[] {
+    assertCostWithinLimit(cost, this.limit);
     const args = [
       now.toString(),
       (this.config.interval * 1000).toString(),

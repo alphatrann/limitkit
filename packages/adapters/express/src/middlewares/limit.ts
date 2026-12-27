@@ -26,7 +26,7 @@ const defaultRateLimitResponse = {
  *
  * Route-specific configuration may provide additional rate-limit rules.
  * These rules are merged with the base limiter rules using {@link mergeRules}.
- * The underlying limiter infrastructure (store, debug settings, etc.)
+ * The underlying limiter infrastructure (store and observers)
  * cannot be overridden at the route level.
  *
  * @template Request

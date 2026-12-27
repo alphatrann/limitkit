@@ -5,48 +5,58 @@ description: Ship a finished LimitKit change - add a changeset, commit, push, an
 
 # limitkit-release
 
-Release workflow for the LimitKit monorepo. Assumes code and tests are already done (via `limitkit-impl` or otherwise) and green.
+Takes a finished change to an open PR. It never merges, publishes, or bumps versions.
 
-## 1. Sanity check before touching git
+## 1. Check what you're shipping
 
-- `git status` — review exactly what's staged/unstaged/untracked. Don't blindly `git add -A`.
-- If there's any doubt the change is green, re-run `yarn lint && yarn typecheck && yarn build && yarn test` before proceeding — `.github/workflows/ci.yml` runs this same sequence (plus `compose.test.yml` for the Redis/Postgres tests) on every PR, so a green local run avoids surprises after pushing.
+- Read `git status` and the full diff. Leave unrelated changes out, along with debug code and comments that only narrate the code.
+- You need a green run on this exact diff. If you don't have one, run step 5 of `limitkit-impl`. CI runs lint, typecheck, build, and test on every PR.
+- Look outside the diff. Use the blast radius table in `limitkit-plan` to confirm that every package the change reaches was updated or is safe, and name the test that shows it.
 
 ## 2. Add a changeset
 
-This repo uses `@changesets/cli` (`.changeset/config.json`, `baseBranch: master`). The interactive `yarn changeset` prompt isn't scriptable here, so write the file directly in `.changeset/`, following the existing format (see `.changeset/add-postgres-store.md` for a real example):
+`yarn changeset` is interactive, so write `.changeset/<short-kebab-name>.md` yourself:
 
 ```markdown
 ---
 '@limitkit/<pkg>': <bump>
-'@limitkit/<other-affected-pkg>': <bump>
 ---
 
-<Prose summary: what changed and why, one paragraph. Mention any internal
-refactor that keeps behavior identical across stores, if relevant.>
+<What changed for someone using the package, and what they need to do about it.>
 ```
 
-- Only list packages that are actually published (check the package isn't `"private": true` — e.g. the Nest e2e test app under `packages/adapters/nest` is internal-only and shouldn't get a changeset entry).
-- Bump level per semver via changesets convention: new backwards-compatible feature → `minor`; bug fix → `patch`; breaking public API change → `major`. A package whose internals moved but whose public behavior is unchanged (e.g. `@limitkit/memory` when the reducer kernel was extracted for the Postgres store) still gets a `patch` bump since it shipped in the same release.
-- Filename: short kebab-case description of the change (matches `add-postgres-store.md` style).
+- `minor` for a backwards-compatible feature, `patch` for a fix, `major` for a breaking change to the public API.
+- List every published package whose behavior changes. Changesets doesn't bump a dependent whose version range still covers the new release, so nothing adds it for you.
+- `@limitkit/http` is private. When it changes, list `@limitkit/express` and `@limitkit/nest`, since they ship its code.
+- Skip `examples/`, and skip the changeset entirely for changes that don't reach a published package, such as docs outside a package or `.claude/`.
+- Say so if stored keys change, because live counters reset once on upgrade.
+- For the house style, read the entries in `packages/core/CHANGELOG.md`.
 
 ## 3. Commit
 
-Use the conventional prefixes already used in this repo's history: `feat:`, `fix:`, `docs:`, `test:`, `chore:`. Stage specific files, not `-A`. Confirm the diff and commit message with the user before committing if this wasn't already implied by them asking to ship — committing is fine to do directly once asked to release, but pushing and opening a PR are visible to others and should be confirmed first.
+- Work on a branch, never on `master`. Names look like `feat/postgres-store`.
+- Use the repo's prefixes: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, with an optional scope such as `feat(core):`.
+- Stage files by name, not with `git add -A`.
+- Split the work so each commit passes on its own. A bug's regression test goes in the same commit as its fix.
 
 ## 4. Push and open a PR
 
-```
+Pushing and opening a PR are public. Confirm with the user first unless they already asked for them.
+
+```bash
 git push -u origin <branch>
-gh pr create --title "..." --body "..."
+gh pr create --title "<type>: <summary>" --body-file <file>
 ```
 
-- Follow the branch-per-feature → PR → merge pattern already used in this repo's history (`git log`/`gh pr list` shows e.g. `feat/postgres-store`, `release/redis-client-compat`).
-- PR body: Summary bullets + a Test plan checklist (build/typecheck/test, plus manual Docker-backed verification if a store/adapter was touched).
-- Fall back to `mcp__github__create_pull_request` only if `gh` is unavailable.
-- Never force-push, never merge the PR yourself, never skip hooks (`--no-verify`) — surface failures instead of bypassing them.
+Keep the body to a one-minute read, and drop any empty section:
 
-## 5. Changelog note: two different steps, don't conflate them
+- **Why**: the problem, with `Closes #<n>` if there's an issue.
+- **What changed**: behavior first, then the notable code.
+- **Blast radius**: what else this could affect, and why it's safe.
+- **Verification**: the commands you ran and their results. List anything you couldn't run.
 
-- **This feature PR** only needs the changeset _file_ added in step 2 — that's the changelog entry-in-waiting.
-- **Actually bumping versions and writing `CHANGELOG.md`** happens via `yarn changeset` → `yarn version-packages` (`changeset version`), which is a separate release step run once changesets have accumulated on `master` (typically its own "Version Packages" commit/PR). Don't run `version-packages` as part of a routine feature PR unless the user is explicitly cutting a release right now.
+Never force-push, skip hooks with `--no-verify`, or merge the PR. If a check fails, fix the cause or report it.
+
+## 5. Leave versions alone
+
+A feature PR only carries its changeset file. After it merges, `.github/workflows/release.yml` opens or updates a "chore: version packages" PR that bumps versions and writes each `CHANGELOG.md`. Merging that PR publishes to npm. Run `yarn version-packages` locally only if the user asks you to cut a release by hand.

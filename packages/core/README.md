@@ -4,18 +4,13 @@
 [![downloads](https://img.shields.io/npm/dw/@limitkit/core)](https://www.npmjs.com/package/@limitkit/core)
 [![license](https://img.shields.io/npm/l/@limitkit/core)](https://github.com/alphatrann/limitkit/blob/main/LICENSE)
 
-The core rate limiting engine for LimitKit.
+The core rate limiting engine for LimitKit. It evaluates rules and policies to decide whether a request should be allowed or rejected.
 
-`@limitkit/core` evaluates rules and policies to decide whether a request should be allowed or rejected.
-It is store-agnostic and works with multiple storage backends in any context.
-
-Apart from traditional REST APIs, it can also be adopted in any context such as GraphQL, WebSockets, job queues.
-
----
+`@limitkit/core` is store-agnostic and works with multiple storage backends. You can use it in any context, not only REST APIs: GraphQL, WebSockets, and job queues all work.
 
 ## Integrations
 
-The core engine integrates with other LimitKit packages:
+These LimitKit packages plug into the core engine:
 
 | Package                                                                | Purpose                              |
 | ---------------------------------------------------------------------- | ------------------------------------ |
@@ -25,21 +20,15 @@ The core engine integrates with other LimitKit packages:
 | [`@limitkit/nest`](https://www.npmjs.com/package/@limitkit/nest)       | NestJS guards & decorators           |
 | [`@limitkit/otel`](https://www.npmjs.com/package/@limitkit/otel)       | OpenTelemetry traces & metrics       |
 
----
-
 ## Installation
 
 ```bash
 npm install @limitkit/core
 ```
 
----
+## Quick start
 
-## Quick Start
-
-Create a `limiter` instance where you define all the rules, configure the store, and enable debug (optional).
-
-Then, call `limiter.consume`, which returns an object containing `allowed` that indicates whether the request is allowed or rejected.
+Create a `limiter` with your rules and store, then call `limiter.consume`. The `allowed` field of the result tells you whether the request is allowed or rejected.
 
 ```ts
 import { RateLimiter } from '@limitkit/core';
@@ -64,15 +53,11 @@ if (!result.allowed) {
 }
 ```
 
-The `rules` array in the `limiter` object is evaluated in order from first to last.
-
-Once the first failure is found, the remaining rules are not evaluated.
-
----
+The `rules` array is evaluated in order. Once a rule fails, the remaining rules are not evaluated.
 
 ## Architecture
 
-The engine follows a simple pipeline:
+Each request goes through this pipeline:
 
 ```
 request
@@ -95,11 +80,9 @@ Each rule:
 3. consumes quota from the store
 4. returns allow / reject
 
----
+## Rule definition
 
-## Rule Definition
-
-A rule in LimitKit consists of these main properties:
+A rule has these main properties:
 
 ```ts
 {
@@ -117,11 +100,9 @@ A rule in LimitKit consists of these main properties:
 | `policy` | rate limiting algorithm (can be resolved dynamically)    |
 | `cost`   | weight per request (default `1`)                         |
 
----
+## Dynamic policies
 
-## Dynamic Policies
-
-Policies can be resolved dynamically per request:
+A policy can be a function that is resolved per request:
 
 ```ts
 policy: (ctx) => {
@@ -129,23 +110,17 @@ policy: (ctx) => {
 };
 ```
 
-This is particularly useful when you want to enforce:
+Use this to enforce:
 
 - SaaS plan limits
 - per-endpoint limits
 - feature-based quotas
 
----
-
 ## Examples
 
-Here are some common examples in LimitKit:
+### Layered limits
 
-### Layered Limits
-
-As a rule of thumb, rules are evaluated from global scope to user scope.
-
-If any rule fails, the evaluation stops and the request is rejected.
+As a rule of thumb, order rules from global scope to user scope. If any rule fails, evaluation stops and the request is rejected.
 
 ```ts
 rules: [
@@ -155,13 +130,11 @@ rules: [
 ];
 ```
 
----
+### SaaS plans
 
-### SaaS Plans
+This rule picks a policy based on the user's subscription plan.
 
-This example introduces dynamic strategies depending on the user's subscription plans.
-
-The `policy` can be an async function in which you can query the database or cache, but it may increase latency.
+`policy` can also be an async function that queries your database or cache, but that may increase latency.
 
 ```ts
 {
@@ -174,13 +147,11 @@ The `policy` can be an async function in which you can query the database or cac
 }
 ```
 
----
+### Expensive operations
 
-### Expensive Operations
+Sometimes it's more convenient to weight requests than to limit how many there are.
 
-Sometimes, it's more convenient to add weights to requests instead of restricting the number of requests.
-
-In the snippet below, assuming the `/report` endpoint performs expensive computations, `cost` represents the weight of the resources needed to handle a request. Thus, a request to `/report` consumes 10x more tokens than other endpoints, which triggers rate limits faster to mitigate abuse.
+Say the `/report` endpoint runs expensive computations. In the snippet below, `cost` makes each request to it consume 10x more tokens than other endpoints, so abuse hits the limit sooner.
 
 ```ts
 {
@@ -190,11 +161,9 @@ In the snippet below, assuming the `/report` endpoint performs expensive computa
 }
 ```
 
----
-
 ## Result
 
-`consume(context)` returns a normalized result represented as `RateLimitResult` interface:
+`consume(context)` returns a normalized `RateLimitResult`:
 
 ```ts
 interface RateLimitResult {
@@ -212,7 +181,7 @@ interface RateLimitResult {
 | `failedRule` | the name of the rule that failed, `null` if every rule passes |
 | `rules`      | an array containing the results of all evaluated rules        |
 
-The result of each evaluated rule is represented as `IdentifiedRateLimitRuleResult` interface:
+The result of each evaluated rule is an `IdentifiedRateLimitRuleResult`:
 
 ```ts
 interface IdentifiedRateLimitRuleResult {
@@ -253,8 +222,6 @@ res.setHeader('X-RateLimit-Remaining', result.rules[0]?.remaining ?? 0);
 - `peek` throws if the store does not implement `Store.peek`. The built-in
   memory, Redis, and PostgreSQL stores all do.
 
----
-
 ## Observability
 
 `consume()` emits lifecycle events to any registered `RateLimitObserver`: a
@@ -265,8 +232,8 @@ Every event carries the shared request `id` (also on `RateLimitResult.id`) and
 terminal events carry `durationMs`.
 
 An observer is a plain object implementing only the handlers it needs. A handler
-that throws is isolated — it never aborts `consume()`, the rule loop, or the
-other observers (its error is routed to `onObserverError`).
+that throws is isolated: it never aborts `consume()`, the rule loop, or the
+other observers. Its error is routed to `onObserverError`.
 
 ```ts
 const limiter = new RateLimiter({

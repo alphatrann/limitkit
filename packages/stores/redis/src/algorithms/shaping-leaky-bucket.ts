@@ -1,5 +1,6 @@
 import { LeakyBucket } from '@limitkit/core';
 import { RedisCompatible } from '../types';
+import { assertCostWithinLimit } from '../utils';
 
 /**
  * Redis implementation of the **Shaping Leaky Bucket** algorithm.
@@ -120,6 +121,7 @@ export class RedisShapingLeakyBucket
     cost: number,
     shouldConsume: boolean = true,
   ): string[] {
+    assertCostWithinLimit(cost, this.limit);
     const args = [
       now.toString(),
       this.config.leakRate.toString(),

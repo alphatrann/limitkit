@@ -192,7 +192,8 @@ export class RedisStore implements Store {
    * - `availableAt` — seconds until the request may be retried
    *
    * @throws BadArgumentsException
-   * If the algorithm configuration is invalid.
+   * If the algorithm configuration is invalid, or `cost` exceeds a built-in
+   * algorithm's limit.
    */
   async consume<TConfig extends AlgorithmConfig>(
     key: string,
