@@ -8,26 +8,19 @@ Rate limiting for NestJS using LimitKit's policy-driven engine.
 
 This package:
 
-- integrates with NestJS
-- allows you to override global rules for particular controllers or routes
+- lets you override global rules for particular controllers or routes
 - returns 429 if the request is rejected
 - automatically sets standard IETF rate limit headers
 
----
-
-## Quick Start
+## Quick start
 
 ```bash
 npm install @limitkit/nest
 ```
 
----
+## Basic setup
 
-## Basic Setup
-
-Call `LimitModule.forRoot`, provide the store and the rules.
-
-All routes are now rate-limited globally.
+Call `LimitModule.forRoot` with a store and your rules. This rate-limits all routes globally.
 
 ```ts
 import { Module } from '@nestjs/common';
@@ -55,9 +48,7 @@ import { InMemoryStore, InMemoryFixedWindow } from '@limitkit/memory';
 export class AppModule {}
 ```
 
----
-
-## Route-Level Control
+## Route-level control
 
 ### Override rules
 
@@ -90,16 +81,12 @@ export class ApiController {
 }
 ```
 
----
-
-#### Merge Behavior
+#### Merge behavior
 
 Route-level rules are merged with global rules by `name`:
 
 - If a rule with the same `name` exists, it is overridden
 - If the `name` is new, it is appended
-
----
 
 #### Example
 
@@ -133,8 +120,6 @@ Result:
 ]
 ```
 
----
-
 ### Skip rate limiting
 
 Add the `@SkipRateLimit` decorator to a controller or route to bypass rate limits.
@@ -152,11 +137,9 @@ export class HealthController {
 }
 ```
 
-If `@SkipRateLimit` is applied to a controller, but `@RateLimit` is applied to a route within it then the route will bypass all global limits and only the rules defined in the decorator are enforced.
+If a controller has `@SkipRateLimit` but one of its routes has `@RateLimit`, that route bypasses all global limits and enforces only the rules in its own decorator.
 
----
-
-## Async Configuration (Redis, ConfigService, etc.)
+## Async configuration (Redis, ConfigService, etc.)
 
 Use `forRootAsync` when config depends on other providers:
 
@@ -201,11 +184,9 @@ import { createClient } from 'redis';
 export class AppModule {}
 ```
 
----
+## Using RateLimiter in services
 
-## Using RateLimiter in Services
-
-You can inject the limiter directly in the module that imports `LimitModule` for custom contexts such as GraphQL, WebSockets, job queues:
+For custom contexts such as GraphQL, WebSockets, or job queues, inject the limiter directly in the module that imports `LimitModule`:
 
 ```ts
 import { Injectable } from '@nestjs/common';
@@ -229,7 +210,7 @@ export class MyService {
 
 The guard sets two representations of the same information.
 
-**Per-policy** — the structured fields from [draft-ietf-httpapi-ratelimit-headers](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/), with one list member per evaluated rule (nothing is lost when several limits apply):
+**Per-policy** headers are the structured fields from [draft-ietf-httpapi-ratelimit-headers](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/). They have one list member per evaluated rule, so nothing is lost when several limits apply:
 
 ```
 RateLimit: "per-ip";r=39;t=5, "per-user";r=490;t=54221
@@ -238,7 +219,7 @@ RateLimit-Policy: "per-ip";q=100, "per-user";q=1000
 
 `r` = remaining, `t` = seconds to reset, `q` = quota. The window parameter (`w`) is not emitted.
 
-**Single-policy** — the widely-supported individual headers, derived from the one rule that binds the request first:
+**Single-policy** headers are the widely supported individual ones, derived from the one rule that binds the request first:
 
 ```
 RateLimit-Limit

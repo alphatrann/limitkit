@@ -6,16 +6,13 @@
 
 Rate limiting for Express using LimitKit's policy-driven engine.
 
-This package provides a middleware that:
+The middleware:
 
-- integrates with Express.js
-- allows you to override global rules for particular routes
+- lets you override global rules for particular routes
 - returns 429 if the request is rejected
 - automatically sets standard IETF rate limit headers
 
----
-
-## Quick Start
+## Quick start
 
 Install:
 
@@ -23,11 +20,9 @@ Install:
 npm install @limitkit/express
 ```
 
----
+## Basic setup
 
-## Basic Setup
-
-To start, declare a global `limiter` instance and pass it into every `limit` middleware call.
+Declare one global `limiter` and pass it to every `limit` middleware call.
 
 ```ts
 import express from 'express';
@@ -58,9 +53,9 @@ app.get('/', limit(limiter), (req, res) => {
 app.listen(3000);
 ```
 
-## Route-Level Overrides
+## Route-level overrides
 
-Optionally, you can provide an object in the second argument of the `limit` middleware that lets you override or extend rules per route.
+To override or extend rules for a route, pass an object as the second argument to `limit`.
 
 Route-level rules are merged with global rules by `name`:
 
@@ -102,7 +97,7 @@ const limiter = new RateLimiter({
 });
 ```
 
-The route's rules start from the global rules, but the rule `"user"` is overridden by what's defined in the route, and the rule `"route"` is appended and evaluated after the `"global"` and `"user"` rules:
+This route starts from the global rules, overrides `"user"`, and appends `"route"`, which is evaluated after `"global"` and `"user"`:
 
 ```ts
 limit(limiter, {
@@ -113,7 +108,7 @@ limit(limiter, {
 });
 ```
 
-The list of rules of the route is:
+The route ends up with these rules:
 
 ```ts
 [
@@ -123,13 +118,11 @@ The list of rules of the route is:
 ]
 ```
 
----
-
 ## Headers
 
 The `limit` middleware sets two representations of the same information.
 
-**Per-policy** — the structured fields from [draft-ietf-httpapi-ratelimit-headers](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/), with one list member per evaluated rule (nothing is lost when several limits apply):
+**Per-policy** headers are the structured fields from [draft-ietf-httpapi-ratelimit-headers](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/). They have one list member per evaluated rule, so nothing is lost when several limits apply:
 
 ```
 RateLimit: "per-ip";r=39;t=5, "per-user";r=490;t=54221
@@ -138,7 +131,7 @@ RateLimit-Policy: "per-ip";q=100, "per-user";q=1000
 
 `r` = remaining, `t` = seconds to reset, `q` = quota. The window parameter (`w`) is not emitted.
 
-**Single-policy** — the widely-supported individual headers, derived from the one rule that binds the request first:
+**Single-policy** headers are the widely supported individual ones, derived from the one rule that binds the request first:
 
 ```
 RateLimit-Limit

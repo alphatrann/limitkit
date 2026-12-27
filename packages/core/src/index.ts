@@ -29,7 +29,7 @@
  * - Flexible storage backends (Memory, Redis, etc.)
  * - Dynamic rule configuration (static or context-based)
  * - Request cost weighting
- * - Debug mode for troubleshooting
+ * - Lifecycle events for observability
  * - TypeScript support
  *
  * @packageDocumentation

@@ -23,9 +23,9 @@ Because all state is stored in-process, it does not scale across multiple instan
 npm install @limitkit/core @limitkit/memory
 ```
 
-## Quick Start
+## Quick start
 
-Set `store: new InMemoryStore()`
+Set `store: new InMemoryStore()`:
 
 ```ts
 import { RateLimiter } from '@limitkit/core';
@@ -60,9 +60,7 @@ process memory → policy → decision
 
 ## Algorithms
 
-`@limitkit/memory` includes optimized implementations of common rate limiting strategies.
-
-You have to ensure all the policies use the algorithm functions below from `@limitkit/memory`
+`@limitkit/memory` includes optimized implementations of common rate limiting strategies. All your policies have to use the algorithm functions below, imported from `@limitkit/memory`:
 
 ```ts
 import { fixedWindow } from '@limitkit/memory';
@@ -100,11 +98,11 @@ leakyBucket({ capacity: 100, leakRate: 5 });
 
 #### Shaping Leaky Bucket
 
-Shaping leaky bucket is a special algorithm that is typically used in worker queues to handle backpressure by delaying operations.
+Shaping leaky bucket is typically used in worker queues, where it handles backpressure by delaying operations.
 
-Create a store, a traffic shaper, and call `store.consume` with the shaper. The result contains `availableAt`, which tells when to execute this job.
+Create a store and a traffic shaper, then call `store.consume` with the shaper. The result's `availableAt` tells you when to run the job. The shaper rejects once its queue is full, so check `allowed` first.
 
-This reduces backpressure when producers enqueue too many tasks while consumers can't handle them fast enough.
+This reduces backpressure when producers enqueue tasks faster than consumers can handle them.
 
 ```ts
 import { shapingLeakyBucket, InMemoryStore } from '@limitkit/memory';
@@ -117,13 +115,13 @@ const shaper = shapingLeakyBucket({
 const store = new InMemoryStore();
 const now = Date.now();
 
-const result = store.consume(key, shaper, now, 1);
+const result = await store.consume(key, shaper, now, 1);
 
 // schedule execution based on `availableAt`
-setTimeout(() => handleJob(), result.availableAt - now);
+if (result.allowed) setTimeout(() => handleJob(), result.availableAt - now);
 ```
 
-Alternatively, you can still create a `limiter` and call `limiter.consume`:
+You can also create a `limiter` and call `limiter.consume`:
 
 ```ts
 import { RateLimiter } from '@limitkit/core';
@@ -144,7 +142,8 @@ const limiter = new RateLimiter({
 });
 
 const result = await limiter.consume(ctx);
-setTimeout(() => handleJob(), result.rules[0].availableAt - now);
+if (result.allowed)
+  setTimeout(() => handleJob(), result.rules[0].availableAt - Date.now());
 ```
 
 #### GCRA (Generalized Cell Rate Algorithm)

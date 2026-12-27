@@ -50,7 +50,6 @@ import { RateLimit, SkipRateLimit } from './decorators';
  *         }
  *       ],
  *       store: new InMemoryStore(),
- *       debug: false
  *     })
  *   ]
  * })
@@ -83,7 +82,6 @@ import { RateLimit, SkipRateLimit } from './decorators';
  *             }
  *           ],
  *           store: new RedisStore(redis),
- *           debug: false
  *         };
  *       }
  *     })
@@ -198,7 +196,6 @@ export class LimitModule {
    *
    *     return {
    *       store: new RedisStore(redis),
-   *       debug: config.get("NODE_ENV") === "development",
    *       rules: [...]
    *     };
    *   }

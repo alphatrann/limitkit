@@ -4,7 +4,7 @@ A small Express service, rate limited with LimitKit, with every `consume()` call
 reported to OpenTelemetry through [`@limitkit/otel`](../../packages/integrations/observability).
 
 It prints the spans and metrics straight to the console, so you can run it and
-watch the telemetry with no collector, no Prometheus, and nothing to install
+watch the telemetry without a collector, Prometheus, or anything else to install
 beyond the workspace itself.
 
 ## Run it
@@ -54,8 +54,8 @@ collector (below) doesn't touch `limiter.ts` at all.
 
 Both are in [`src/limiter.ts`](./src/limiter.ts):
 
-- **`per-ip`** — a fixed window of 60 requests per minute, keyed by caller IP.
-- **`per-key-burst`** — a token bucket that lets 10 requests through at once and
+- **`per-ip`** is a fixed window of 60 requests per minute, keyed by caller IP.
+- **`per-key-burst`** is a token bucket that lets 10 requests through at once and
   refills 2 per second, keyed by the `x-api-key` header. Callers with no key
   share one `anonymous` bucket.
 
@@ -66,9 +66,9 @@ carries `x-ratelimit-*` headers taken from the rule with the least room left.
 
 Each request produces a `limitkit.consume` span with one `limitkit.rule` child
 span per rule, so a trace shows exactly which rule ran, what it decided, and how
-much quota was left. Alongside that come three metrics — a request counter, a
-`consume()` duration histogram, and a remaining-quota histogram — each tagged by
-rule and outcome. The [`@limitkit/otel` README](../../packages/integrations/observability/README.md)
+much quota was left. Alongside that come three metrics: a request counter
+tagged by rule and outcome, a `consume()` duration histogram tagged by outcome,
+and a remaining-quota histogram tagged by rule. The [`@limitkit/otel` README](../../packages/integrations/observability/README.md)
 lists every span attribute and metric in full.
 
 The rate-limit key here is a raw IP or API key, which is both personal and
@@ -91,7 +91,7 @@ done
 # req 14 -> 429
 ```
 
-The exact request that trips depends on timing — the bucket holds 10 and refills
+The exact request that trips depends on timing. The bucket holds 10 and refills
 2 per second, so a slower loop gets a few more through first. Each rejection
 shows up as a `limitkit.rule` span with `limitkit.allowed` false and bumps the
 request counter with `outcome="reject"`.
@@ -99,8 +99,8 @@ request counter with `outcome="reject"`.
 ## Pointing it at a real backend
 
 The console exporters are only for the demo. Swap them in
-[`src/telemetry.ts`](./src/telemetry.ts) for exporters that match your stack —
-the rest of the file, and all of `limiter.ts`, stays as it is.
+[`src/telemetry.ts`](./src/telemetry.ts) for exporters that match your stack.
+The rest of the file, and all of `limiter.ts`, stays as it is.
 
 For a collector, Tempo, Jaeger, Datadog, or Honeycomb, add the OTLP exporters
 and hand them to the same provider setup:
@@ -134,7 +134,7 @@ import { PrometheusExporter } from '@opentelemetry/exporter-prometheus';
 const reader = new PrometheusExporter({ port: 9464 }); // scraped at :9464/metrics
 ```
 
-`@limitkit/otel` ships a `grafana-dashboard.json` — allow, reject, and error
+`@limitkit/otel` ships a `grafana-dashboard.json` with allow, reject, and error
 rates, `consume()` latency percentiles, and remaining quota per rule. Import it
 in Grafana and pick your Prometheus source.
 

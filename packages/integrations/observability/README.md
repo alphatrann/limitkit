@@ -4,13 +4,11 @@
 
 `OtelObserver` subscribes to `RateLimiter.consume()` lifecycle events and turns them into
 OpenTelemetry spans and metrics. One OTel pipeline then feeds Prometheus, Grafana, Tempo,
-Jaeger, Datadog, Honeycomb, and — through the OTLP log exporter — Loki. There is no
+Jaeger, Datadog, Honeycomb, and, through the OTLP log exporter, Loki. There is no
 `@limitkit/prometheus` or `@limitkit/loki`; the exporters cover those.
 
-The only hard dependency is `@limitkit/core`. `@opentelemetry/api` is an optional peer — the
+The only hard dependency is `@limitkit/core`. `@opentelemetry/api` is an optional peer; the
 host application owns SDK and exporter wiring.
-
----
 
 ## Installation
 
@@ -19,8 +17,6 @@ npm install @limitkit/core @limitkit/otel @opentelemetry/api
 # plus an SDK + exporter of your choice, e.g.
 npm install @opentelemetry/sdk-node @opentelemetry/exporter-prometheus @opentelemetry/exporter-trace-otlp-http
 ```
-
----
 
 ## Quick example
 
@@ -64,9 +60,7 @@ sdk.start();
 ```
 
 [`examples/observability`](../../../examples/observability) is a runnable Express service wired
-up this way — it prints spans and metrics to the console, so it needs no collector.
-
----
+up this way. It prints spans and metrics to the console, so it needs no collector.
 
 ## What it emits
 
@@ -78,7 +72,7 @@ up this way — it prints spans and metrics to the console, so it needs no colle
 | `limitkit.rule`    | `limitkit.consume` | `limitkit.rule`, `limitkit.policy`, `limitkit.cost`, `limitkit.allowed`, `limitkit.remaining`, `limitkit.limit` |
 
 A rule whose resolver or store call throws gets `ERROR` status and a recorded exception, and
-so does its `limitkit.consume` root. `consume()` still throws the original error — the
+so does its `limitkit.consume` root. `consume()` still throws the original error, and the
 observer never changes control flow.
 
 ### Metrics
@@ -89,24 +83,20 @@ observer never changes control flow.
 | `limitkit.consume.duration` | histogram (ms) | `outcome`                                                    |
 | `limitkit.rule.remaining`   | histogram      | `rule` (not recorded for skipped rules)                      |
 
----
-
 ## The key attribute (PII)
 
-The resolved rate-limit key is often a user id, IP address, or API key — personally
-identifying and frequently high-cardinality. It is **omitted from spans by default**.
+The resolved rate-limit key is often a user id, IP address, or API key, so it is
+personally identifying and frequently high-cardinality. It is **omitted from spans by default**.
 
-- `includeKey: true` — record the raw key as `limitkit.key`. Use only when you control the
+- `includeKey: true` records the raw key as `limitkit.key`. Use it only when you control the
   key space and your backend tolerates the cardinality.
-- `hashKey: (key) => string` — record a hashed or bucketed value instead of the raw key.
+- `hashKey: (key) => string` records a hashed or bucketed value instead of the raw key.
 
 ```ts
 new OtelObserver({
   hashKey: (k) => createHash('sha256').update(k).digest('hex').slice(0, 12),
 });
 ```
-
----
 
 ## Options
 
@@ -119,8 +109,6 @@ interface OtelObserverOptions {
   namespace?: string; // span/metric name prefix, default "limitkit"
 }
 ```
-
----
 
 ## Grafana dashboard
 

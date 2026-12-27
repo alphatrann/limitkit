@@ -4,12 +4,10 @@
 
 A request is a terrible unit for an LLM API. One call can cost a hundred tokens or a hundred thousand, and a frontier model's tokens can cost twenty times a small model's. `@limitkit/ai` gives you the two pieces needed to budget by what a call actually costs:
 
-- **Usage extractors** — pull token counts out of a provider's response into one normalized shape.
-- **Token budgets** — turn "1M tokens a month" into the token-bucket policy that expresses it.
+- **Usage extractors** pull token counts out of a provider's response into one normalized shape.
+- **Token budgets** turn "1M tokens a month" into the token-bucket policy that expresses it.
 
 No provider SDK is required. Responses are read structurally, so objects from `openai`, `@anthropic-ai/sdk`, `ollama`, or a raw `fetch` all work. The only dependency is `@limitkit/core`.
-
----
 
 ## Installation
 
@@ -19,9 +17,7 @@ npm install @limitkit/core @limitkit/ai @limitkit/memory
 
 The algorithm comes from your store package (`@limitkit/memory`, `@limitkit/redis`, or `@limitkit/postgres`), as everywhere else in LimitKit.
 
----
-
-## Quick Example
+## Quick example
 
 ```ts
 import { RateLimiter } from '@limitkit/core';
@@ -49,8 +45,6 @@ if (!result.allowed) {
 }
 ```
 
----
-
 ## Token budgets
 
 A budget preset takes a number of tokens and a period, and returns the `{ capacity, refillRate }` a token bucket needs. Pass the result to any store's `tokenBucket()`:
@@ -67,7 +61,7 @@ policy: tokenBucket(monthlyTokenBudget({ tokens: 1_000_000 }));
 | `monthlyTokenBudget({ tokens })`           | 30 days                        |
 | `weeklyTokenBudget({ tokens })`            | 7 days                         |
 | `sessionTokenBudget({ tokens, duration })` | `duration` seconds, default 1h |
-| `tokenBudget({ tokens, period })`          | `period` seconds — any other   |
+| `tokenBudget({ tokens, period })`          | `period` seconds, any other    |
 
 They exist because `refillRate` is **tokens per second**, and converting a budget to it by hand is easy to get wrong: 1M tokens a month is `0.386` tokens/second, not `33_333`. Getting that wrong by five orders of magnitude produces a limiter that looks configured but never limits anything.
 
@@ -79,8 +73,6 @@ monthlyTokenBudget({ tokens: 1_000_000, burst: 50_000 });
 ```
 
 By default `capacity` equals the full budget, so a user may spend the month's allowance immediately and then earn it back continuously.
-
----
 
 ## Usage extractors
 
@@ -102,11 +94,11 @@ interface TokenUsage {
 | `extractOllamaUsage`      | `prompt_eval_count` / `eval_count`                             |
 | `extractHuggingFaceUsage` | Inference Providers' OpenAI-compatible chat-completion route   |
 
-They never throw. A response with no `usage` — a stream chunk, an error body — reports zeroes.
+They never throw. A response with no `usage`, such as a stream chunk or an error body, reports zeroes.
 
-### Why normalize at all
+### Why normalize
 
-The providers do not agree on what "input tokens" means. **OpenAI counts cached prompt tokens inside `prompt_tokens`. Anthropic does not** — its `input_tokens` is the uncached remainder, and the real prompt size is `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`. Charging `usage.input_tokens` directly from both providers silently undercounts every cached Anthropic call. The extractors reconcile this, so `inputTokens` means the same thing everywhere.
+The providers do not agree on what "input tokens" means. **OpenAI counts cached prompt tokens inside `prompt_tokens`. Anthropic does not.** Its `input_tokens` is the uncached remainder, and the real prompt size is `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`. Charging `usage.input_tokens` directly from both providers silently undercounts every cached Anthropic call. The extractors reconcile this, so `inputTokens` means the same thing everywhere.
 
 `cachedInputTokens` is reported separately because cached input is billed at a fraction of the normal rate. If your budget models cost rather than raw throughput, discount it:
 
@@ -117,11 +109,9 @@ cost: (ctx) => {
 };
 ```
 
----
-
 ## Model-tiered cost weighting
 
-Raw token counts treat every model's tokens as equal. They aren't. `modelWeightedCost` builds a `cost` resolver that scales tokens by the model that served them, so one budget can govern a whole model lineup — a user can burn their quota on many cheap calls or a few expensive ones.
+Raw token counts treat every model's tokens as equal, but they aren't. `modelWeightedCost` builds a `cost` resolver that scales tokens by the model that served them, so one budget can cover a whole model lineup. A user can burn their quota on many cheap calls or a few expensive ones.
 
 ```ts
 import { modelWeightedCost, monthlyTokenBudget } from '@limitkit/ai';
@@ -140,13 +130,11 @@ import { tokenBucket } from '@limitkit/redis';
 }
 ```
 
-Weights are relative, so only their ratios matter — the natural basis is price. This package deliberately ships **no built-in price table**: provider pricing changes and model names churn, and a stale table baked into a rate limiter is worse than no table.
-
----
+Weights are relative, so only their ratios matter. The natural basis is price. This package deliberately ships **no built-in price table**: provider pricing changes and model names churn, and a stale table baked into a rate limiter is worse than no table.
 
 ## Charging before or after the call
 
-Token counts don't exist until the model has answered, which puts the budget in an awkward spot: the natural place to charge is _after_ the call, but by then refusing is pointless — the tokens are already spent.
+Token counts don't exist until the model has answered, so the natural place to charge is _after_ the call. By then refusing is pointless, because the tokens are already spent.
 
 **Charging after the call cannot enforce a budget.** It can only report that one is now exhausted, so the _next_ call is refused. If a single overrunning call is acceptable, this is the simplest thing that works:
 
@@ -171,11 +159,9 @@ const overage = Math.max(0, usage.totalTokens - estimated);
 if (overage > 0) await limiter.consume({ userId, tokens: overage });
 ```
 
-Cap `max_tokens` upstream so the estimate is a real bound rather than a guess. The catch: when a call comes in _under_ the estimate, LimitKit has no way to hand the difference back, so the user is charged the reservation. A reserve/commit API that can release an unused reservation is [proposed on the roadmap](../../../ROADMAP.md).
+Cap `max_tokens` upstream so the estimate is a real bound rather than a guess. When a call comes in _under_ the estimate, LimitKit has no way to hand the difference back, so the user is charged the reservation. A reserve/commit API that can release an unused reservation is [proposed on the roadmap](../../../ROADMAP.md).
 
-[`examples/llm-gateway`](../../../examples/llm-gateway) implements this pattern end to end.
-
----
+[`examples/llm-gateway`](../../../examples/llm-gateway) is a complete gateway that takes the first approach and charges after the call.
 
 ## License
 

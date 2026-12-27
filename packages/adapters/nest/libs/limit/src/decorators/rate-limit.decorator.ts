@@ -25,7 +25,7 @@ import { RATE_LIMIT_CONFIG_METADATA_KEY } from '../limit.tokens';
  * ## Notes
  *
  * - Only **rules** can be configured at the decorator level.
- * - Infrastructure configuration such as `store` or `debug`
+ * - Infrastructure configuration such as `store` or `observers`
  *   must be defined globally in `LimitModule`.
  *
  * @param config Optional configuration containing additional rate limit rules.
