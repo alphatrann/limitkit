@@ -12,6 +12,7 @@ import {
   slidingWindowCounter,
   tokenBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('RedisStore ioredis Integration', () => {
   let redis: Redis;
@@ -80,7 +81,7 @@ describe('RedisStore ioredis Integration', () => {
     const key = 'ioredis-store-basic';
     const now = 1_000_000;
 
-    const result = await store.consume(key, algo, now);
+    const result = await consumeOne(store, key, algo, now);
 
     expect(result.allowed).toBe(true);
     expect(result.limit).toBe(algo.limit);
@@ -96,11 +97,11 @@ describe('RedisStore ioredis Integration', () => {
     const key = 'ioredis-store-noscript';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now);
+    await consumeOne(store, key, limiter, now);
 
     await redis.script('FLUSH');
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(true);
   });
@@ -112,7 +113,7 @@ describe('RedisStore ioredis Integration', () => {
       const now = 1_000_000;
 
       const results = await Promise.all(
-        Array.from({ length: 50 }).map(() => store.consume(key, algo, now)),
+        Array.from({ length: 50 }).map(() => consumeOne(store, key, algo, now)),
       );
 
       const allowed = results.filter((r) => r.allowed).length;

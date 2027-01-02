@@ -22,7 +22,10 @@ You own `packages/core`. It has no runtime dependencies, and every other package
 - A reducer change alters memory and Postgres at once. The Lua in `packages/stores/redis` has to match, so tell the caller exactly what changed.
 - Sliding window has no kernel function. Each store implements its own.
 - `when` resolves first, then policy, key, and cost. A skipped rule touches no store and is absent from `result.rules`.
-- `consume` stops an `all` group at the first rejection. `any` groups evaluate every child. `peek` evaluates everything and writes nothing.
+- `consume` resolves every rule, makes one `store.consume({ ops, gate, now })` call, then emits rule events. A rejected request charges nothing.
+- `opsToCharge` decides what a store writes, and the Lua in `packages/stores/redis` repeats that logic. Change both together.
+- Rules with the same stored key become one op with their costs added. Sharing a key across branches of an `any` throws.
+- `consume` reports rules up to the first rejection in an `all` group. `peek` reports every rule and writes nothing.
 - `cost: 0` never rejects and never changes stored state. A negative cost throws.
 - Store keys come from `addConfigToKey`: `ratelimit:{scope}:{algorithm}:{configHash}:{key}`. Changing the format or the config fields resets live counters.
 - An observer that throws never affects the decision. A new event needs an entry in `events.ts`, `observer.ts`, and `OBSERVER_METHOD`.

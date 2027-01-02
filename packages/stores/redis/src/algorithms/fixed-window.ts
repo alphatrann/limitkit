@@ -72,7 +72,11 @@ import { assertCostWithinLimit } from '../utils';
  *   window: 60
  * })
  *
- * const result = await store.consume("user-123", limiter, Date.now())
+ * const [result] = await store.consume({
+ *   ops: [{ key: "user-123", algorithm: limiter, cost: 1 }],
+ *   gate: 0,
+ *   now: Date.now(),
+ * })
  * ```
  *
  * @see FixedWindow

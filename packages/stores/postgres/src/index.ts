@@ -2,9 +2,9 @@
  * Postgres-based durable rate limiting store for LimitKit.
  *
  * This package provides a Postgres-backed implementation of the LimitKit
- * Store interface using SQL transactions (`SELECT ... FOR UPDATE`) instead
- * of Lua scripts or in-memory maps, enabling durable rate limiting for
- * teams that already run Postgres and don't want to run Redis.
+ * Store interface using SQL transactions and row locks instead of Lua scripts
+ * or in-memory maps, enabling durable rate limiting for teams that already
+ * run Postgres and don't want to run Redis.
  *
  * @packageDocumentation
  * @example

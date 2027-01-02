@@ -57,8 +57,13 @@ describe('limit middleware', () => {
     }),
   });
 
+  const storeReturns = (result: core.RateLimitRuleResult) =>
+    mockStore.consume.mockImplementation(async ({ ops }: core.StoreRequest) =>
+      ops.map(() => result),
+    );
+
   it('calls store.consume through limiter', async () => {
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: true,
       limit: 10,
       remaining: 9,
@@ -74,7 +79,7 @@ describe('limit middleware', () => {
   });
 
   it('sets rate limit headers', async () => {
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: true,
       limit: 100,
       remaining: 50,
@@ -98,7 +103,7 @@ describe('limit middleware', () => {
   });
 
   it('returns 429 when limit exceeded', async () => {
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: false,
       limit: 10,
       remaining: 0,
@@ -145,7 +150,7 @@ describe('limit middleware', () => {
       }),
     };
 
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: true,
       limit: 10,
       remaining: 9,

@@ -229,6 +229,8 @@ class MyInMemoryAlgorithm
 }
 ```
 
+If `process` changes `state` in place instead of returning a new object, also implement `peek`, which returns the output without touching `state`. The store uses it to check a request before charging it.
+
 If the algorithm supports Redis execution, it may also implement `RedisCompatible`:
 
 ```ts
@@ -237,29 +239,48 @@ class MyRedisAlgorithm implements RedisCompatible {
     -- Redis Lua script
   `;
 
-  getLuaArgs(now: number, cost: number) {
-    return [now.toString(), cost.toString()];
+  getLuaArgs(now: number, cost: number, shouldConsume = true) {
+    return [now.toString(), cost.toString(), shouldConsume ? '1' : '0'];
   }
 }
 ```
+
+When `shouldConsume` is `false`, the script must return its result without writing anything. `RedisStore` runs it that way first to check every rule, then again to charge the ones that passed.
 
 # Adding new stores
 
 Stores control how rate limiting state is persisted. To write a custom one, implement the `Store` interface:
 
 ```ts
+import { opsToCharge, type Store, type StoreRequest } from '@limitkit/core';
+
 export class MyStore implements Store {
-  async consume(key, algorithm, now, cost) {
-    // store-specific logic
+  constructor(private db: MyDatabase) {}
+
+  async consume({ ops, gate, now }: StoreRequest) {
+    return this.db.transaction(async (tx) => {
+      // 1. Lock every key, in sorted order so two requests can't deadlock.
+      await tx.lock(ops.map((op) => op.key).sort());
+
+      // 2. Compute one result per op, in order, without writing.
+      const results = await Promise.all(ops.map((op) => check(tx, op, now)));
+
+      // 3. Write only what the gate lets through: nothing if it rejects.
+      for (const i of opsToCharge(gate, results)) await charge(tx, ops[i], now);
+
+      return results;
+    });
   }
 
-  // Optional. Same result as `consume`, but writes nothing: no state update,
-  // no TTL refresh, no sliding-window entry. Enables `limiter.peek()`.
+  // Optional. The result one op would get, without writing anything: no state
+  // update, no TTL refresh, no sliding-window entry. Enables `limiter.peek()`.
   async peek(key, algorithm, now, cost) {
-    // read-only counterpart of consume
+    return check(this.db, { key, algorithm, cost }, now);
   }
 }
 ```
+
+All three steps must be one atomic unit. If any op throws, write nothing. Each key appears once per call, because the limiter merges rules that share one.
 
 Stores can integrate with systems like:
 

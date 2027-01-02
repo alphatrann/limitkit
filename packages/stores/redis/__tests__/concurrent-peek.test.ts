@@ -8,6 +8,7 @@ import {
   slidingWindowCounter,
   tokenBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 const now = 1_000_000;
 const LIMIT = 10;
@@ -32,7 +33,9 @@ async function hammer(store: any, make: () => any) {
   const algo = make();
   const calls: Promise<any>[] = [];
   for (let i = 0; i < LIMIT * 3; i++) {
-    calls.push(store.consume('k', algo, now).then((r: any) => ['consume', r]));
+    calls.push(
+      consumeOne(store, 'k', algo, now).then((r: any) => ['consume', r]),
+    );
     calls.push(store.peek('k', algo, now).then((r: any) => ['peek', r]));
   }
   const settled = await Promise.all(calls);
@@ -79,7 +82,7 @@ describe('RedisStore concurrent peek', () => {
       // Once the dust settles, peek and consume agree the quota is spent.
       const final = await store.peek('k', run.algo, now);
       expect(final.allowed).toBe(false);
-      expect((await store.consume('k', run.algo, now)).allowed).toBe(false);
+      expect((await consumeOne(store, 'k', run.algo, now)).allowed).toBe(false);
     });
 
     it('a burst of peeks alone leaves the full quota available', async () => {
@@ -89,7 +92,7 @@ describe('RedisStore concurrent peek', () => {
       );
 
       const results = await Promise.all(
-        Array.from({ length: LIMIT }, () => store.consume('k', algo, now)),
+        Array.from({ length: LIMIT }, () => consumeOne(store, 'k', algo, now)),
       );
       expect(results.every((r: any) => r.allowed)).toBe(true);
     });

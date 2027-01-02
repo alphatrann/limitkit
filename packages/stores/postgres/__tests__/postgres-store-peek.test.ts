@@ -11,6 +11,7 @@ import {
   slidingWindowCounter,
   tokenBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 const now = 1_000_000;
 
@@ -70,11 +71,11 @@ describe('PostgresStore.peek', () => {
 
     it('reports exactly what the next consume would, without changing it', async () => {
       const algo = make();
-      for (let i = 0; i < 3; i++) await store.consume('k', algo, now);
+      for (let i = 0; i < 3; i++) await consumeOne(store, 'k', algo, now);
 
       const first = await store.peek('k', algo, now);
       const second = await store.peek('k', algo, now);
-      const consumed = await store.consume('k', algo, now);
+      const consumed = await consumeOne(store, 'k', algo, now);
 
       expect(second).toEqual(first);
       expect(consumed).toEqual(first);
@@ -82,21 +83,21 @@ describe('PostgresStore.peek', () => {
 
     it('reports a rejection once the quota is spent, and stays rejected', async () => {
       const algo = make();
-      for (let i = 0; i < 5; i++) await store.consume('k', algo, now);
+      for (let i = 0; i < 5; i++) await consumeOne(store, 'k', algo, now);
 
       const first = await store.peek('k', algo, now);
       const second = await store.peek('k', algo, now);
 
       expect(first.allowed).toBe(false);
       expect(second).toEqual(first);
-      expect(await store.consume('k', algo, now)).toEqual(first);
+      expect(await consumeOne(store, 'k', algo, now)).toEqual(first);
     });
   });
 
   describe('SlidingWindow log', () => {
     it('deletes no expired rows and inserts none', async () => {
       const algo = slidingWindow({ limit: 5, window: 10 });
-      await store.consume('k', algo, now, 2);
+      await consumeOne(store, 'k', algo, now, 2);
 
       await store.peek('k', algo, now + 1_000);
       await store.peek('k', algo, now + 60_000); // everything expired by then
@@ -108,7 +109,7 @@ describe('PostgresStore.peek', () => {
     it('a zero-cost consume leaves no row behind', async () => {
       const algo = slidingWindow({ limit: 5, window: 10 });
 
-      await store.consume('k', algo, now, 0);
+      await consumeOne(store, 'k', algo, now, 0);
 
       expect(await count('sliding_window_log')).toBe(0);
     });

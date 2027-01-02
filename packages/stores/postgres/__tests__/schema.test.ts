@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { fixedWindow, initSchema, PostgresStore, pruneOlderThan } from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('schema', () => {
   let pool: Pool;
@@ -56,7 +57,7 @@ describe('schema', () => {
       const store = new PostgresStore(pool);
       const limiter = fixedWindow({ window: 60, limit: 10 });
 
-      await store.consume('stale-key', limiter, Date.now());
+      await consumeOne(store, 'stale-key', limiter, Date.now());
 
       await pool.query(
         "UPDATE limitkit.rate_limit_state SET updated_at = now() - interval '2 days' WHERE key = $1",
@@ -82,7 +83,7 @@ describe('schema', () => {
       const store = new PostgresStore(pool);
       const limiter = fixedWindow({ window: 60, limit: 10 });
 
-      await store.consume('fresh-key', limiter, Date.now());
+      await consumeOne(store, 'fresh-key', limiter, Date.now());
 
       const deleted = await pruneOlderThan(pool, 24 * 60 * 60 * 1000);
       expect(deleted).toBe(0);

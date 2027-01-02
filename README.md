@@ -147,12 +147,12 @@ if (!result.allowed) {
 
 <p align="center">
   <img src="./assets/pipeline.svg" width="820"
-    alt="A single consume() call: a context object flows into the RateLimiter, which walks each rule — resolving a key, a policy, and a cost, then checking the store — and returns a result. Every step also emits a lifecycle event to any observers." />
+    alt="A single consume() call: a context object flows into the RateLimiter, which resolves a key, a policy, and a cost for each rule, checks them all in one store call, and returns a result. Every step also emits a lifecycle event to any observers." />
 </p>
 
-You hand `consume()` a context object. The limiter walks its rules in order, and for each one it first checks whether the rule applies (`when`), then works out _who_ to limit (the key), _how_ to limit them (the policy), and _how much_ this request costs, then checks the store. A rule whose `when` is falsy is skipped, and nothing else about it is resolved. The first rule to reject ends the walk, so the rules after it are never touched. What comes back tells you whether the request is allowed, which rule stopped it, and where every rule that ran now stands.
+You hand `consume()` a context object. For each rule, the limiter first checks whether it applies (`when`), then works out _who_ to limit (the key), _how_ to limit them (the policy), and _how much_ this request costs. A rule whose `when` is falsy is skipped, and nothing else about it is resolved. Then one atomic store call checks every rule and charges them together. **If any rule rejects, no rule is charged**, so a blocked client can't burn through its other limits by retrying. What comes back tells you whether the request is allowed, which rule stopped it, and where each rule up to that one stands.
 
-A `when`, a key, a policy, or a cost can each be a plain value or a function, sync or async. So a rule can look a user's plan up mid-evaluation and choose its limit from that.
+A `when`, a key, a policy, or a cost can each be a plain value or a function, sync or async. So a rule can look up a user's plan and choose its limit from that. These functions run for every request, including ones that end up blocked. To keep a cheap check in front of an expensive lookup, put the cheap rule in its own limiter and call that first.
 
 ## Core concepts
 
@@ -162,14 +162,14 @@ A rule has two required fields and three optional ones:
 { name, key, policy, cost?, bucket?, when? }
 ```
 
-| Field    | Type                              | Description                                                                                                                           |
-| -------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`   | `string`                          | Unique identifier. Appears in `result.failedRule` when this rule is exceeded, and is the rule's storage scope unless `bucket` is set. |
-| `key`    | `string \| (ctx) => string`       | Who to limit: an IP, a user ID, a global constant, anything. Can be async.                                                            |
-| `policy` | `Algorithm \| (ctx) => Algorithm` | Which algorithm to apply. Can be dynamic (e.g., different limits per plan).                                                           |
-| `cost`   | `number \| (ctx) => number`       | Weight per request (default: `1`). `0` is an inert probe: evaluated and reported, but it never rejects or advances state.             |
-| `bucket` | `string`                          | Storage scope. Rules sharing a `bucket` draw down one quota; defaults to `name`, which keeps each rule independent.                   |
-| `when`   | `boolean \| (ctx) => boolean`     | Whether the rule applies (default: `true`). Falsy skips it entirely: no key/policy/cost, no store call, absent from `result.rules`.   |
+| Field    | Type                              | Description                                                                                                                               |
+| -------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`   | `string`                          | Unique identifier. Appears in `result.failedRule` when this rule is exceeded, and is the rule's storage scope unless `bucket` is set.     |
+| `key`    | `string \| (ctx) => string`       | Who to limit: an IP, a user ID, a global constant, anything. Can be async.                                                                |
+| `policy` | `Algorithm \| (ctx) => Algorithm` | Which algorithm to apply. Can be dynamic (e.g., different limits per plan).                                                               |
+| `cost`   | `number \| (ctx) => number`       | Weight per request (default: `1`). `0` is an inert probe: evaluated and reported, but it never rejects or advances state.                 |
+| `bucket` | `string`                          | Storage scope. Rules sharing a `bucket` draw down one quota for the sum of their costs; defaults to `name`, which keeps each independent. |
+| `when`   | `boolean \| (ctx) => boolean`     | Whether the rule applies (default: `true`). Falsy skips it entirely: no key/policy/cost, no store call, absent from `result.rules`.       |
 
 ## Policies
 
@@ -353,10 +353,12 @@ rules: [
 ];
 ```
 
-- `all`: every child must allow. Stops at the first reject (the default behaviour).
-- `any`: allowed if any child allows, rejected only if every child rejects. Every child is still evaluated, so each one consumes. Use `when` on a child for a lazy fallback.
+- `all`: every child must allow (the default behaviour).
+- `any`: allowed if any child allows, rejected only if every child rejects. Every child that allows is charged, so use `when` on a child for a lazy fallback.
+- A nested group that rejects charges nothing inside it: in `any(all(a, b), c)`, if `b` rejects and `c` allows, only `c` is charged.
 - Groups nest, and take an optional `when`. Children skipped by `when` are neutral; a group with nothing evaluated allows.
-- `result.rules` stays flat (every evaluated rule, in order). `failedRule` is the group's `name`, or the first rejected child if the group is unnamed.
+- Rules that share a `bucket` can't sit in different branches of an `any`; that throws `BadArgumentsException`. Move the shared rule out: `all(shared, any(a, b))`.
+- `result.rules` stays flat and in order, and ends at the rule that rejected the request. `failedRule` is the group's `name`, or the first rejected child if the group is unnamed.
 
 ## AI / LLM rate limiting
 

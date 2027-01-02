@@ -9,10 +9,9 @@ import { PostgresCompatible } from '../types';
 /**
  * Postgres implementation of the **Fixed Window** rate limiting algorithm.
  *
- * State lives in `fixed_window_state`, one row per key, locked with
- * `SELECT ... FOR UPDATE` by `PostgresStore`. The reducer itself is the
- * shared {@link processFixedWindow} kernel function also used by
- * `@limitkit/memory`.
+ * State lives in `fixed_window_state`, one row per key, guarded by the anchor
+ * row's lock. The reducer itself is the shared {@link processFixedWindow}
+ * kernel function also used by `@limitkit/memory`.
  *
  * @extends FixedWindow
  * @implements {PostgresCompatible<FixedWindowState>}

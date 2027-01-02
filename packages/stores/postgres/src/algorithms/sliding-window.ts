@@ -13,12 +13,12 @@ import { PostgresLogCompatible, PostgresPoolClientLike } from '../types';
  * models with nothing to share, so this implementation is bespoke rather
  * than a thin wrapper around a shared `@limitkit/core` kernel function.
  *
- * State lives in `sliding_window_log`, one row per accepted request. The
- * anchor row's own upsert-lock (taken by `PostgresStore` before dispatching
- * here) doubles as the mutex, since there's no single child row to lock.
+ * State lives in `sliding_window_log`, one row per accepted request, guarded by
+ * the anchor row's lock.
  *
- * Per call: expire rows older than the window, `SUM(cost)` the remainder,
- * decide allow/reject, and insert a new row only if allowed.
+ * `PostgresStore` checks with `peekLog`, then calls `processLog` only if the
+ * request is charged: it expires rows older than the window, `SUM(cost)`s the
+ * remainder, and inserts a new row if the cost still fits.
  *
  * @extends SlidingWindow
  * @implements {PostgresLogCompatible}

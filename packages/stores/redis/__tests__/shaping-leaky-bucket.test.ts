@@ -1,5 +1,6 @@
 import { createClient, RedisClientType } from 'redis';
 import { RedisCompatible, RedisStore, shapingLeakyBucket } from '../src';
+import { consumeOne } from '../test-utils';
 import { Algorithm, LeakyBucketConfig } from '@limitkit/core';
 
 describe('RedisLeakyBucket', () => {
@@ -37,7 +38,7 @@ describe('RedisLeakyBucket', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= CAPACITY; i++) {
-      const r = await store.consume(key, limiter, now);
+      const r = await consumeOne(store, key, limiter, now);
       expect(r.allowed).toBe(true);
       expect(r.remaining).toBe(CAPACITY - i);
       expect(r.availableAt).toBe(now + (i / LEAK_RATE) * 1000);
@@ -49,10 +50,10 @@ describe('RedisLeakyBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
-    const r = await store.consume(key, limiter, now);
+    const r = await consumeOne(store, key, limiter, now);
 
     expect(r.allowed).toBe(false);
     expect(r.remaining).toBe(0);
@@ -64,11 +65,11 @@ describe('RedisLeakyBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
     const later = now + 2_000;
-    const r = await store.consume(key, limiter, later);
+    const r = await consumeOne(store, key, limiter, later);
 
     // One token should have leaked
     expect(r.allowed).toBe(true);
@@ -80,12 +81,12 @@ describe('RedisLeakyBucket', () => {
     const key = 'slb-cost';
     const now = 1_000_000;
 
-    const r1 = await store.consume(key, limiter, now, 2);
+    const r1 = await consumeOne(store, key, limiter, now, 2);
     expect(r1.allowed).toBe(true);
     expect(r1.remaining).toBe(CAPACITY - 2);
     expect(r1.availableAt).toBe(now + 2_000);
 
-    const r2 = await store.consume(key, limiter, now, 2);
+    const r2 = await consumeOne(store, key, limiter, now, 2);
     expect(r2.allowed).toBe(true);
     expect(r2.remaining).toBe(CAPACITY - 4);
     expect(r2.availableAt).toBe(now + 4_000);
@@ -95,9 +96,9 @@ describe('RedisLeakyBucket', () => {
     const key = 'slb-cost-reject';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, CAPACITY - 1);
+    await consumeOne(store, key, limiter, now, CAPACITY - 1);
 
-    const r = await store.consume(key, limiter, now, 2);
+    const r = await consumeOne(store, key, limiter, now, 2);
     expect(r.allowed).toBe(false);
   });
 
@@ -105,9 +106,9 @@ describe('RedisLeakyBucket', () => {
     const key = 'slb-resetAt';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, 2);
+    await consumeOne(store, key, limiter, now, 2);
 
-    const r = await store.consume(key, limiter, now);
+    const r = await consumeOne(store, key, limiter, now);
 
     const expectedReset = now + (3 / LEAK_RATE) * 1000;
     expect(r.resetAt).toBeLessThanOrEqual(expectedReset);
@@ -118,7 +119,9 @@ describe('RedisLeakyBucket', () => {
     const now = 1_000_000;
 
     const results = await Promise.all(
-      Array.from({ length: 50 }).map(() => store.consume(key, limiter, now)),
+      Array.from({ length: 50 }).map(() =>
+        consumeOne(store, key, limiter, now),
+      ),
     );
 
     const allowedCount = results.filter((r) => r.allowed).length;
@@ -130,7 +133,9 @@ describe('RedisLeakyBucket', () => {
     const now = 1_000_000;
 
     const results = await Promise.all(
-      Array.from({ length: 10 }).map(() => store.consume(key, limiter, now, 2)),
+      Array.from({ length: 10 }).map(() =>
+        consumeOne(store, key, limiter, now, 2),
+      ),
     );
 
     const allowedCount = results.filter((r) => r.allowed).length;

@@ -8,17 +8,23 @@
  * @packageDocumentation
  * @example
  * ```typescript
- * import { RedisStore } from '@limitkit/redis';
+ * import { RedisStore, fixedWindow } from '@limitkit/redis';
  * import { RateLimiter } from '@limitkit/core';
  * import { createClient } from 'redis';
  *
  * const redis = createClient();
  * await redis.connect();
  *
- * const store = new RedisStore(redis);
- * await store.init();
- *
- * const limiter = new RateLimiter(store);
+ * const limiter = new RateLimiter({
+ *   store: new RedisStore(redis),
+ *   rules: [
+ *     {
+ *       name: 'global',
+ *       key: 'global',
+ *       policy: fixedWindow({ window: 60, limit: 100 }),
+ *     },
+ *   ],
+ * });
  * ```
  */
 

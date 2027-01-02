@@ -8,6 +8,7 @@ import {
   Algorithm,
   AlgorithmConfig,
   ConsumeEvent,
+  Gate,
   IdentifiedRateLimitRuleResult,
   Limiter,
   LimitEventMap,
@@ -18,30 +19,47 @@ import {
   RateLimitResult,
   RateLimitRuleResult,
   RuleEvent,
-  RuleFailure,
   RuleGroup,
   RuleOrGroup,
   Store,
+  StoreOp,
   isRuleGroup,
 } from './types';
 import { addConfigToKey } from './utils';
 
-/**
- * Maps each lifecycle event to the {@link RateLimitObserver} method that receives it.
- */
 type NodeOutcome =
   | { status: 'skipped' }
   | { status: 'allowed' }
   | { status: 'rejected'; failedRule: string };
 
-interface EvaluationRun<C> {
+/** A rule whose resolvers have run. */
+interface ResolvedRule {
+  event: RuleEvent;
+  /** Index into {@link Run.ops}, or unset when `when` skipped the rule. */
+  op?: number;
+}
+
+/** A group whose children have been resolved. Empty when `when` skipped it. */
+interface ResolvedGroup {
+  mode: RuleGroup['mode'];
+  name?: string;
+  children: ResolvedNode[];
+}
+
+type ResolvedNode = ResolvedRule | ResolvedGroup;
+
+/** State of one `consume()` or `peek()` call. */
+interface Run<C> {
   ctx: C;
-  id: string;
   consumeEvent: ConsumeEvent;
-  consumeStart: number;
-  evaluatedRules: IdentifiedRateLimitRuleResult[];
-  /** `false` for {@link RateLimiter.peek}: read state, write nothing, emit nothing. */
+  /** `false` for {@link RateLimiter.peek}: write nothing, emit no `rule.*`. */
   shouldConsume: boolean;
+  /** One op per distinct stored key. */
+  ops: StoreOp[];
+  /** Per op, the `any` branch its charging rules sit in. */
+  branches: (symbol | undefined)[];
+  /** Every rule that has an op, in order. */
+  rules: ResolvedRule[];
 }
 
 const ROOT_EVENTS = {
@@ -59,8 +77,9 @@ const ROOT_EVENTS = {
   },
 } as const;
 
-const noopEmit = (): void => undefined;
-
+/**
+ * Maps each lifecycle event to the {@link RateLimitObserver} method that receives it.
+ */
 const OBSERVER_METHOD: Record<LimitEventName, keyof RateLimitObserver> = {
   'consume.start': 'onConsumeStart',
   'consume.allow': 'onConsumeAllow',
@@ -77,12 +96,37 @@ const OBSERVER_METHOD: Record<LimitEventName, keyof RateLimitObserver> = {
   'rule.error': 'onRuleError',
 };
 
+/** Resolve a value that may be static, or a sync or async function of `ctx`. */
+async function resolve<C, T>(
+  value: T | ((ctx: C) => T | Promise<T>),
+  ctx: C,
+): Promise<T> {
+  return typeof value === 'function'
+    ? (value as (ctx: C) => T | Promise<T>)(ctx)
+    : value;
+}
+
+/**
+ * Build the gate the store evaluates, or `undefined` when everything under
+ * `node` was skipped. A zero-cost rule can't reject, so it becomes an empty
+ * `all`, which always passes and charges nothing.
+ */
+function toGate(node: ResolvedNode): Gate | undefined {
+  if ('children' in node) {
+    const rules = node.children.map(toGate).filter((g) => g !== undefined);
+    return rules.length > 0 ? { mode: node.mode, rules } : undefined;
+  }
+  return node.op !== undefined && node.event.cost === 0
+    ? { mode: 'all', rules: [] }
+    : node.op;
+}
+
 /**
  * Core rate limiter implementation that enforces rate limiting rules.
  *
- * The RateLimiter evaluates rules in order and stops if a rule fails.
- * The request is allowed if every rule passes. Entries may also be
- * {@link RuleGroup}s (`all` / `any`) that nest; the top level is an implicit `all`.
+ * The request is allowed if every rule passes. If one rejects, no rule is
+ * charged. Entries may also be {@link RuleGroup}s (`all` / `any`) that nest; the
+ * top level is an implicit `all`.
  *
  * Use cases:
  * - API rate limiting (requests per second/minute)
@@ -123,11 +167,17 @@ export class RateLimiter<C = unknown> implements Limiter<C> {
   /**
    * Create a new rate limiter instance.
    * @throws {EmptyRulesException} If the list of rules is empty
+   * @throws {Error} If the store was built for `@limitkit/core` 1.x
    * @param config - Configuration for the rate limiter
    * @see RateLimitConfig
    */
   constructor({ rules, store, observers }: RateLimitConfig<C>) {
     if (rules.length === 0) throw new EmptyRulesException();
+    // 1.x stores took `(key, algorithm, now, cost)`.
+    if (store.consume.length > 1)
+      throw new Error(
+        'This store was built for @limitkit/core 1.x. Upgrade the store package, or change a custom store to consume({ ops, gate, now }).',
+      );
     this.rules = rules ?? this.rules;
     this.store = store;
     this.observers = observers ? [...observers] : [];
@@ -218,13 +268,17 @@ export class RateLimiter<C = unknown> implements Limiter<C> {
   /**
    * Check if a request should be allowed under the configured rate limits.
    *
-   * Evaluates each rule in order from left to right.
-   * If a rule fails, remaining rules won't be evaluated and the request is rejected.
+   * Resolves every rule, then checks and charges them in one atomic store call.
+   * If the request is rejected, no rule is charged.
    *
-   * A {@link RuleGroup} with `mode: 'any'` allows if any child allows, but
-   * evaluates (and charges) every child; it rejects only when all evaluated
-   * children reject, reporting the group's `name` (else the first rejected
-   * child) as `failedRule`. `all` groups behave like the top level.
+   * A {@link RuleGroup} with `mode: 'any'` allows if any child allows, and
+   * charges every child that does. It rejects only when all evaluated children
+   * reject, reporting the group's `name` (else the first rejected child) as
+   * `failedRule`. `all` groups behave like the top level. Nothing inside a
+   * nested group that rejected is charged.
+   *
+   * Rules that resolve to the same stored key (a shared {@link LimitRule.bucket})
+   * are charged together for the sum of their costs.
    *
    * A rule whose {@link LimitRule.when} predicate resolves falsy is skipped
    * before any other resolver runs: no key, policy, or cost is resolved, the
@@ -260,11 +314,15 @@ export class RateLimiter<C = unknown> implements Limiter<C> {
    * - `id` (string): request id, also present on every emitted lifecycle event
    * - `allowed` (boolean): whether the request is allowed
    * - `failedRule` (string): the name of the failed rule, `null` if every rule passes
-   * - `rules` ({@link IdentifiedRateLimitRuleResult}): one entry per rule that
-   *   was evaluated, in order; skipped rules are omitted
+   * - `rules` ({@link IdentifiedRateLimitRuleResult}): one entry per rule, in
+   *   order, up to the one that rejected; skipped rules are omitted. When the
+   *   request is rejected, a rule that passed reports the `remaining` it would
+   *   have had if charged, as {@link RateLimiter.peek} does.
    *
    * @throws UndefinedKeyException if a rule's resolved key is empty or undefined
-   * @throws BadArgumentsException if a rule's resolved cost is negative
+   * @throws BadArgumentsException if a rule's resolved cost is negative, if the
+   *   summed cost of rules sharing a stored key exceeds the limit, or if rules
+   *   share a stored key across branches of an `any` group
    * @throws Any error thrown by a rule's `when` / `key` / `cost` / `policy`
    *   resolver or by the store — it propagates unchanged after `rule.error`
    *   and `consume.error` are emitted. Keep resolvers total; use `when` to
@@ -282,9 +340,9 @@ export class RateLimiter<C = unknown> implements Limiter<C> {
    *
    * Keys, policies and costs resolve exactly as in `consume`, but the store is
    * read only: no state is written, no TTL is refreshed and no sliding-window
-   * entry is added. Unlike `consume`, every rule is evaluated (no short-circuit
-   * on the first rejection) so `rules` is complete, e.g. for
-   * `X-RateLimit-*` headers; `failedRule` is the first rule that would reject.
+   * entry is added. Unlike `consume`, `rules` doesn't stop at the first
+   * rejection, so it is complete, e.g. for `X-RateLimit-*` headers;
+   * `failedRule` is the first rule that would reject.
    * `allowed` is `true` when a `consume(ctx)` would succeed.
    *
    * Observers receive `peek.start` / `peek.allow` / `peek.reject` /
@@ -301,244 +359,279 @@ export class RateLimiter<C = unknown> implements Limiter<C> {
     return this.run(ctx, false);
   }
 
-  private peekStore(
-    key: string,
-    algorithm: Algorithm<AlgorithmConfig>,
-    now: number,
-    cost: number,
-  ): Promise<RateLimitRuleResult> {
-    return (this.store.peek as NonNullable<Store['peek']>).call(
-      this.store,
-      key,
-      algorithm,
-      now,
-      cost,
-    );
-  }
-
   private async run(ctx: C, shouldConsume: boolean): Promise<RateLimitResult> {
-    const emit = this.emit.bind(this);
     const names = ROOT_EVENTS[shouldConsume ? 'consume' : 'peek'];
-    const id = randomUUID();
-    const consumeStart = Date.now();
     const consumeEvent: ConsumeEvent = {
-      id,
-      timestamp: consumeStart,
+      id: randomUUID(),
+      timestamp: Date.now(),
       ruleCount: this.rules.length,
     };
-    emit(names.start, { event: consumeEvent });
+    this.emit(names.start, { event: consumeEvent });
 
-    const evaluatedRules: IdentifiedRateLimitRuleResult[] = [];
-    const outcome = await this.evaluateGroup(
+    const run: Run<C> = {
+      ctx,
+      consumeEvent,
+      shouldConsume,
+      ops: [],
+      branches: [],
+      rules: [],
+    };
+    const root = await this.resolveGroup(
       { mode: 'all', rules: this.rules },
-      { ctx, id, consumeEvent, consumeStart, evaluatedRules, shouldConsume },
+      run,
+      Symbol(),
     );
+    const results = await this.callStore(root, run);
 
-    if (outcome.status === 'rejected') {
-      const rejected: RateLimitResult = {
-        id,
-        allowed: false,
-        failedRule: outcome.failedRule,
-        rules: evaluatedRules,
-      };
-      emit(names.reject, {
-        event: consumeEvent,
-        result: rejected,
-        durationMs: Date.now() - consumeStart,
-      });
-      return rejected;
+    const evaluated: IdentifiedRateLimitRuleResult[] = [];
+    const outcome = this.settle(root, run, results, evaluated);
+    const rejected = outcome.status === 'rejected';
+    const result: RateLimitResult = {
+      id: consumeEvent.id,
+      allowed: !rejected,
+      failedRule: rejected ? outcome.failedRule : null,
+      rules: evaluated,
+    };
+    this.emit(rejected ? names.reject : names.allow, {
+      event: consumeEvent,
+      result,
+      durationMs: Date.now() - consumeEvent.timestamp,
+    });
+    return result;
+  }
+
+  /**
+   * Resolve a group's children. `branch` identifies the closest enclosing `any`
+   * child: rules in the same branch pass or fail together.
+   */
+  private async resolveGroup(
+    group: RuleGroup<C>,
+    run: Run<C>,
+    branch: symbol,
+  ): Promise<ResolvedGroup> {
+    const children: ResolvedNode[] = [];
+    if (await resolve(group.when ?? true, run.ctx)) {
+      for (const child of group.rules) {
+        const childBranch = group.mode === 'any' ? Symbol() : branch;
+        children.push(
+          isRuleGroup(child)
+            ? await this.resolveGroup(child, run, childBranch)
+            : await this.resolveRule(child, run, childBranch),
+        );
+      }
+    }
+    return { mode: group.mode, name: group.name, children };
+  }
+
+  /**
+   * Run a rule's resolvers and add its op to the store call.
+   */
+  private async resolveRule(
+    rule: LimitRule<C>,
+    run: Run<C>,
+    branch: symbol,
+  ): Promise<ResolvedRule> {
+    const event: RuleEvent = {
+      id: run.consumeEvent.id,
+      ruleName: rule.name,
+      timestamp: Date.now(),
+    };
+    const resolved: ResolvedRule = { event };
+
+    try {
+      if (!(await resolve(rule.when ?? true, run.ctx))) return resolved;
+
+      const algorithm = await resolve(rule.policy, run.ctx);
+      event.policy = algorithm.config;
+
+      event.key = await resolve(rule.key, run.ctx);
+      if (!event.key) throw new UndefinedKeyException(rule.name);
+
+      const cost = (await resolve(rule.cost, run.ctx)) ?? 1;
+      if (cost < 0)
+        throw new BadArgumentsException(
+          `Cost must be a non-negative integer, got cost=${cost}`,
+        );
+      event.cost = cost;
+
+      const key = addConfigToKey(
+        algorithm.config,
+        event.key,
+        rule.bucket ?? rule.name,
+      );
+      resolved.op = this.addOp(run, { key, algorithm, cost }, branch, rule);
+    } catch (error) {
+      this.fail(run, [resolved], error);
     }
 
-    const allowed: RateLimitResult = {
-      id,
-      allowed: true,
-      failedRule: null,
-      rules: evaluatedRules,
-    };
-    emit(names.allow, {
-      event: consumeEvent,
-      result: allowed,
-      durationMs: Date.now() - consumeStart,
+    run.rules.push(resolved);
+    return resolved;
+  }
+
+  /**
+   * Add an op to the store call, or its cost to the op that already has its key.
+   *
+   * @returns the op's index
+   */
+  private addOp(
+    run: Run<C>,
+    op: StoreOp,
+    branch: symbol,
+    rule: LimitRule<C>,
+  ): number {
+    let index = run.ops.findIndex(({ key }) => key === op.key);
+    if (index === -1) index = run.ops.push({ ...op, cost: 0 }) - 1;
+    if (op.cost === 0) return index;
+
+    // Branches of an `any` pass or fail on their own, so no single cost is
+    // right for a counter that two of them share.
+    if ((run.branches[index] ?? branch) !== branch)
+      throw new BadArgumentsException(
+        `Rule "${rule.name}" shares a bucket with a rule in another branch of an "any" group. Move the shared rule outside the "any", for example all(shared, any(a, b)).`,
+      );
+    run.branches[index] = branch;
+    run.ops[index].cost += op.cost;
+    return index;
+  }
+
+  /**
+   * Get one result per op, charging them only when `run.shouldConsume`.
+   */
+  private async callStore(
+    root: ResolvedGroup,
+    run: Run<C>,
+  ): Promise<RateLimitRuleResult[]> {
+    const { ops } = run;
+    if (ops.length === 0) return [];
+    const now = Date.now();
+    try {
+      if (run.shouldConsume)
+        return await this.store.consume({
+          ops,
+          gate: toGate(root) as Gate,
+          now,
+        });
+
+      const results: RateLimitRuleResult[] = [];
+      for (const { key, algorithm, cost } of ops)
+        results.push(
+          await (this.store as Required<Store>).peek(key, algorithm, now, cost),
+        );
+      return results;
+    } catch (error) {
+      // One call covers every rule, so the failure belongs to all of them.
+      return this.fail(run, run.rules, error);
+    }
+  }
+
+  /**
+   * Report a failure on `rules`, then rethrow the original error.
+   */
+  private fail(run: Run<C>, rules: ResolvedRule[], error: unknown): never {
+    const failures = rules.map(({ event }) => ({
+      ruleName: event.ruleName,
+      error: error as Error,
+    }));
+    rules.forEach(({ event }, i) => {
+      this.emitRuleStart(run, event);
+      this.emitRule(run, 'rule.error', {
+        event,
+        failure: failures[i],
+        durationMs: Date.now() - event.timestamp,
+      });
     });
-    return allowed;
+    this.emit(ROOT_EVENTS[run.shouldConsume ? 'consume' : 'peek'].error, {
+      event: run.consumeEvent,
+      failure: failures[0],
+      durationMs: Date.now() - run.consumeEvent.timestamp,
+    });
+    throw error;
+  }
+
+  /** Emit a `rule.*` event, unless this is a `peek`. */
+  private emitRule<K extends LimitEventName>(
+    run: Run<C>,
+    name: K,
+    payload: LimitEventMap[K],
+  ): void {
+    if (run.shouldConsume) this.emit(name, payload);
+  }
+
+  private emitRuleStart(
+    run: Run<C>,
+    { id, ruleName, timestamp }: RuleEvent,
+  ): void {
+    this.emitRule(run, 'rule.start', { event: { id, ruleName, timestamp } });
   }
 
   /**
-   * Evaluate one entry (rule or group) and report its outcome.
+   * Combine the store's results into an outcome, emitting each rule's events and
+   * collecting its result in order. A group whose `when` is falsy, or whose
+   * children were all skipped, is `skipped` (neutral to its parent).
    */
-  private evaluateNode(
-    node: RuleOrGroup<C>,
-    run: EvaluationRun<C>,
-  ): Promise<NodeOutcome> {
-    return isRuleGroup(node)
-      ? this.evaluateGroup(node, run)
-      : this.evaluateLeaf(node, run);
-  }
+  private settle(
+    node: ResolvedNode,
+    run: Run<C>,
+    results: RateLimitRuleResult[],
+    evaluated: IdentifiedRateLimitRuleResult[],
+  ): NodeOutcome {
+    if (!('children' in node))
+      return this.settleRule(node, run, results, evaluated);
 
-  /**
-   * Evaluate a group under its combinator. A group whose `when` is falsy, or
-   * whose children were all skipped, is `skipped` (neutral to its parent).
-   */
-  private async evaluateGroup(
-    group: RuleGroup<C>,
-    run: EvaluationRun<C>,
-  ): Promise<NodeOutcome> {
-    const when =
-      typeof group.when === 'function'
-        ? await group.when(run.ctx)
-        : (group.when ?? true);
-    if (!when) return { status: 'skipped' };
-
-    let evaluated = 0;
+    let anyEvaluated = false;
     let anyAllowed = false;
     let firstRejected: string | undefined;
-    for (const child of group.rules) {
-      const outcome = await this.evaluateNode(child, run);
+    for (const child of node.children) {
+      const outcome = this.settle(child, run, results, evaluated);
       if (outcome.status === 'skipped') continue;
-      evaluated++;
+      anyEvaluated = true;
       if (outcome.status === 'allowed') {
         anyAllowed = true;
       } else {
-        // `consume` stops at the first rejection; `peek` keeps going so the
+        // `consume` reports up to the first rejection; `peek` keeps going so the
         // report covers every rule.
-        if (group.mode === 'all' && run.shouldConsume) return outcome;
+        if (node.mode === 'all' && run.shouldConsume) return outcome;
         firstRejected ??= outcome.failedRule;
       }
     }
-    if (evaluated === 0) return { status: 'skipped' };
-    if (group.mode === 'all' && firstRejected !== undefined)
+    if (!anyEvaluated) return { status: 'skipped' };
+    if (node.mode === 'all' && firstRejected !== undefined)
       return { status: 'rejected', failedRule: firstRejected };
-    if (group.mode === 'any' && !anyAllowed)
+    if (node.mode === 'any' && !anyAllowed)
       return {
         status: 'rejected',
-        failedRule: group.name ?? (firstRejected as string),
+        failedRule: node.name ?? (firstRejected as string),
       };
     return { status: 'allowed' };
   }
 
-  /**
-   * Evaluate a single rule against the store, emitting its lifecycle events.
-   */
-  private async evaluateLeaf(
-    rule: LimitRule<C>,
-    {
-      ctx,
-      id,
-      consumeEvent,
-      consumeStart,
-      evaluatedRules,
-      shouldConsume,
-    }: EvaluationRun<C>,
-  ): Promise<NodeOutcome> {
-    const emit = shouldConsume ? this.emit.bind(this) : noopEmit;
-    const ruleStart = Date.now();
-    emit('rule.start', {
-      event: { id, ruleName: rule.name, timestamp: ruleStart },
-    });
-
-    let key: string | undefined;
-    let cost: number | undefined;
-    let policy: AlgorithmConfig | undefined;
-    let result: RateLimitRuleResult;
-
-    try {
-      const when =
-        typeof rule.when === 'function'
-          ? await rule.when(ctx)
-          : (rule.when ?? true);
-      if (!when) {
-        emit('rule.skip', {
-          event: { id, ruleName: rule.name, timestamp: ruleStart },
-          durationMs: Date.now() - ruleStart,
-        });
-        return { status: 'skipped' };
-      }
-
-      const algorithm: Algorithm<AlgorithmConfig> =
-        typeof rule.policy === 'function'
-          ? await rule.policy(ctx)
-          : rule.policy;
-      policy = algorithm.config;
-
-      key = typeof rule.key === 'function' ? await rule.key(ctx) : rule.key;
-      if (!key) throw new UndefinedKeyException(rule.name);
-
-      const resolvedCost =
-        typeof rule.cost === 'function' ? await rule.cost(ctx) : rule.cost;
-      if (resolvedCost !== undefined && resolvedCost < 0)
-        throw new BadArgumentsException(
-          `Cost must be a non-negative integer, got cost=${resolvedCost}`,
-        );
-      cost = resolvedCost ?? 1;
-
-      const keyWithConfig = addConfigToKey(
-        algorithm.config,
-        key,
-        rule.bucket ?? rule.name,
-      );
-      result = shouldConsume
-        ? await this.store.consume(keyWithConfig, algorithm, Date.now(), cost)
-        : await this.peekStore(keyWithConfig, algorithm, Date.now(), cost);
-
-      // A zero-cost rule is an inert probe. Every algorithm adds `cost` to
-      // its counter, so a cost of 0 already leaves stored state untouched —
-      // but a few (e.g. sliding-window-counter) still *report*
-      // `allowed: false` once the bucket is full. Force the rule to pass so
-      // it can never reject on its own account, while its limit / remaining /
-      // resetAt still surface in `result.rules` for headers and telemetry.
-      if (cost === 0)
-        result = { ...result, allowed: true, availableAt: undefined };
-    } catch (error) {
-      const failure: RuleFailure = {
-        ruleName: rule.name,
-        error: error as Error,
-      };
-      const ruleEvent: RuleEvent = {
-        id,
-        ruleName: rule.name,
-        timestamp: ruleStart,
-        key,
-        cost,
-        policy,
-      };
-      const failedAt = Date.now();
-      emit('rule.error', {
-        event: ruleEvent,
-        failure,
-        durationMs: failedAt - ruleStart,
-      });
-      this.emit(ROOT_EVENTS[shouldConsume ? 'consume' : 'peek'].error, {
-        event: consumeEvent,
-        failure,
-        durationMs: failedAt - consumeStart,
-      });
-      throw error;
+  private settleRule(
+    { event, op }: ResolvedRule,
+    run: Run<C>,
+    results: RateLimitRuleResult[],
+    evaluated: IdentifiedRateLimitRuleResult[],
+  ): NodeOutcome {
+    this.emitRuleStart(run, event);
+    const durationMs = Date.now() - event.timestamp;
+    if (op === undefined) {
+      this.emitRule(run, 'rule.skip', { event, durationMs });
+      return { status: 'skipped' };
     }
 
-    evaluatedRules.push({ ...result, name: rule.name });
-
-    const ruleEvent: RuleEvent = {
-      id,
-      ruleName: rule.name,
-      timestamp: ruleStart,
-      key,
-      cost,
-      policy,
-    };
-    const ruleDurationMs = Date.now() - ruleStart;
-    if (result.allowed) {
-      emit('rule.allow', {
-        event: ruleEvent,
-        result,
-        durationMs: ruleDurationMs,
-      });
-      return { status: 'allowed' };
-    }
-    emit('rule.reject', {
-      event: ruleEvent,
+    // A zero-cost rule is an inert probe: it reports its standing for headers
+    // and telemetry, but never rejects.
+    const result =
+      event.cost === 0
+        ? { ...results[op], allowed: true, availableAt: undefined }
+        : results[op];
+    evaluated.push({ ...result, name: event.ruleName });
+    this.emitRule(run, result.allowed ? 'rule.allow' : 'rule.reject', {
+      event,
       result,
-      durationMs: ruleDurationMs,
+      durationMs,
     });
-    return { status: 'rejected', failedRule: rule.name };
+    return result.allowed
+      ? { status: 'allowed' }
+      : { status: 'rejected', failedRule: event.ruleName };
   }
 }

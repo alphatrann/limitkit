@@ -34,6 +34,18 @@ describe('RateLimiter', () => {
   // -------------------------
   // constructor
   // -------------------------
+  it('rejects a store built for core 1.x', () => {
+    const consume = async (_key: string, _algorithm: unknown, _now: number) =>
+      ({}) as any;
+    expect(
+      () =>
+        new RateLimiter({
+          rules: [{ name: 'rule', key: 'k', policy: mockAlgorithm }],
+          store: { consume } as any,
+        }),
+    ).toThrow('built for @limitkit/core 1.x');
+  });
+
   it('throws if rules are empty', () => {
     expect(() => {
       new RateLimiter({ rules: [], store: mockStore as any });
@@ -88,22 +100,23 @@ describe('RateLimiter', () => {
     });
 
     // Store reports the bucket as full, but a 0-cost rule must still pass.
-    mockStore.consume.mockResolvedValue({
-      allowed: false,
-      limit: 10,
-      remaining: 0,
-      resetAt: 123,
-      availableAt: 999,
-    });
+    mockStore.consume.mockResolvedValue([
+      {
+        allowed: false,
+        limit: 10,
+        remaining: 0,
+        resetAt: 123,
+        availableAt: 999,
+      },
+    ]);
 
     const result = await limiter.consume({});
 
-    expect(mockStore.consume).toHaveBeenCalledWith(
-      expect.any(String),
-      mockAlgorithm,
-      expect.any(Number),
-      0,
-    );
+    expect(mockStore.consume).toHaveBeenCalledWith({
+      ops: [{ key: expect.any(String), algorithm: mockAlgorithm, cost: 0 }],
+      gate: { mode: 'all', rules: [{ mode: 'all', rules: [] }] },
+      now: expect.any(Number),
+    });
     expect(result.allowed).toBe(true);
     expect(result.failedRule).toBeNull();
     // its standing is still reported, minus the stale retry hint
@@ -132,21 +145,22 @@ describe('RateLimiter', () => {
       store: mockStore as any,
     });
 
-    mockStore.consume.mockResolvedValue({
-      allowed: true,
-      limit: 10,
-      remaining: 9,
-      resetAt: 123,
-    });
+    mockStore.consume.mockResolvedValue([
+      {
+        allowed: true,
+        limit: 10,
+        remaining: 9,
+        resetAt: 123,
+      },
+    ]);
 
     await limiter.consume({ key: 'user', cost: 2 });
 
-    expect(mockStore.consume).toHaveBeenCalledWith(
-      expect.any(String),
-      mockAlgorithm,
-      expect.any(Number),
-      2,
-    );
+    expect(mockStore.consume).toHaveBeenCalledWith({
+      ops: [{ key: expect.any(String), algorithm: mockAlgorithm, cost: 2 }],
+      gate: { mode: 'all', rules: [0] },
+      now: expect.any(Number),
+    });
   });
 
   // -------------------------
@@ -164,12 +178,14 @@ describe('RateLimiter', () => {
       store: mockStore as any,
     });
 
-    mockStore.consume.mockResolvedValue({
-      allowed: true,
-      limit: 10,
-      remaining: 9,
-      resetAt: 123,
-    });
+    mockStore.consume.mockResolvedValue([
+      {
+        allowed: true,
+        limit: 10,
+        remaining: 9,
+        resetAt: 123,
+      },
+    ]);
 
     await limiter.consume({});
 
@@ -189,12 +205,8 @@ describe('RateLimiter', () => {
       store: mockStore as any,
     });
 
-    mockStore.consume.mockResolvedValue({
-      allowed: true,
-      limit: 10,
-      remaining: 9,
-      resetAt: 1,
-    });
+    const pass = { allowed: true, limit: 10, remaining: 9, resetAt: 1 };
+    mockStore.consume.mockResolvedValue([pass, pass]);
 
     await limiter.consume({});
 
@@ -228,21 +240,22 @@ describe('RateLimiter', () => {
       store: mockStore as any,
     });
 
-    mockStore.consume.mockResolvedValue({
-      allowed: true,
-      limit: 10,
-      remaining: 7,
-      resetAt: 123,
-    });
+    mockStore.consume.mockResolvedValue([
+      {
+        allowed: true,
+        limit: 10,
+        remaining: 7,
+        resetAt: 123,
+      },
+    ]);
 
     await limiter.consume({});
 
-    expect(mockStore.consume).toHaveBeenCalledWith(
-      'rule:user:60',
-      mockAlgorithm,
-      expect.any(Number),
-      3,
-    );
+    expect(mockStore.consume).toHaveBeenCalledWith({
+      ops: [{ key: 'rule:user:60', algorithm: mockAlgorithm, cost: 3 }],
+      gate: { mode: 'all', rules: [0] },
+      now: expect.any(Number),
+    });
   });
 
   // -------------------------
@@ -257,19 +270,20 @@ describe('RateLimiter', () => {
       store: mockStore as any,
     });
 
-    mockStore.consume
-      .mockResolvedValueOnce({
+    mockStore.consume.mockResolvedValueOnce([
+      {
         allowed: true,
         limit: 10,
         remaining: 9,
         resetAt: 1,
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         allowed: true,
         limit: 10,
         remaining: 8,
         resetAt: 2,
-      });
+      },
+    ]);
 
     const result = await limiter.consume({});
 
@@ -281,7 +295,7 @@ describe('RateLimiter', () => {
   // -------------------------
   // stop on failure
   // -------------------------
-  it('stops evaluating rules when one fails', async () => {
+  it('stops reporting rules when one fails', async () => {
     const limiter = new RateLimiter({
       rules: [
         { name: 'r1', key: 'a', policy: mockAlgorithm },
@@ -290,19 +304,20 @@ describe('RateLimiter', () => {
       store: mockStore as any,
     });
 
-    mockStore.consume
-      .mockResolvedValueOnce({
+    mockStore.consume.mockResolvedValueOnce([
+      {
         allowed: false,
         limit: 10,
         remaining: 0,
         resetAt: 1,
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         allowed: true,
         limit: 10,
         remaining: 9,
         resetAt: 2,
-      });
+      },
+    ]);
 
     const result = await limiter.consume({});
 
@@ -322,12 +337,14 @@ describe('RateLimiter', () => {
       store: mockStore as any,
     });
 
-    mockStore.consume.mockResolvedValue({
-      allowed: true,
-      limit: 10,
-      remaining: 9,
-      resetAt: 1,
-    });
+    mockStore.consume.mockResolvedValue([
+      {
+        allowed: true,
+        limit: 10,
+        remaining: 9,
+        resetAt: 1,
+      },
+    ]);
 
     const result = await limiter.consume({});
 
@@ -353,12 +370,14 @@ describe('RateLimiter', () => {
       store: mockStore as any,
     });
 
-    mockStore.consume.mockResolvedValue({
-      allowed: false,
-      limit: 10,
-      remaining: 0,
-      resetAt: 1,
-    });
+    mockStore.consume.mockResolvedValue([
+      {
+        allowed: false,
+        limit: 10,
+        remaining: 0,
+        resetAt: 1,
+      },
+    ]);
 
     const result = await limiter.consume({});
 
@@ -380,12 +399,14 @@ describe('RateLimiter', () => {
   // -------------------------
   describe('when predicate', () => {
     beforeEach(() => {
-      mockStore.consume.mockResolvedValue({
-        allowed: true,
-        limit: 10,
-        remaining: 9,
-        resetAt: 1,
-      });
+      mockStore.consume.mockResolvedValue([
+        {
+          allowed: true,
+          limit: 10,
+          remaining: 9,
+          resetAt: 1,
+        },
+      ]);
     });
 
     it('skips a rule whose when resolves falsy: no key/policy/cost, no store call, absent from rules', async () => {

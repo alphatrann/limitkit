@@ -3,58 +3,38 @@ import {
   AlgorithmConfig,
   RateLimitRuleResult,
   Store,
+  StoreRequest,
 } from '../src/types';
 
 export class MockStore implements Store {
-  async consume<TConfig extends AlgorithmConfig>(
-    key: string,
-    algorithm: Algorithm<TConfig>,
-    now: number,
-    cost?: number,
-  ): Promise<RateLimitRuleResult> {
-    return await Promise.resolve({
-      allowed: true,
-      limit: 1,
-      remaining: 1,
-      resetAt: Date.now(),
-    });
+  async consume({ ops }: StoreRequest): Promise<RateLimitRuleResult[]> {
+    return ops.map(() => this.allow());
   }
 
-  async peek<TConfig extends AlgorithmConfig>(
-    key: string,
-    algorithm: Algorithm<TConfig>,
-    now: number,
-    cost?: number,
-  ): Promise<RateLimitRuleResult> {
-    return this.consume(key, algorithm, now, cost);
+  async peek(): Promise<RateLimitRuleResult> {
+    return this.allow();
+  }
+
+  private allow(): RateLimitRuleResult {
+    return { allowed: true, limit: 1, remaining: 1, resetAt: Date.now() };
   }
 }
 
 export class SpyStore implements Store {
-  calls: Array<{
+  calls: StoreRequest[] = [];
+
+  peekCalls: Array<{
     key: string;
     algorithm: AlgorithmConfig;
     now: number;
     cost: number;
   }> = [];
 
-  peekCalls: SpyStore['calls'] = [];
-
   constructor(private delegate: Store) {}
 
-  async consume<TConfig extends AlgorithmConfig>(
-    key: string,
-    algorithm: Algorithm<TConfig>,
-    now: number,
-    cost: number = 1,
-  ) {
-    this.calls.push({
-      key,
-      algorithm: algorithm.config,
-      now,
-      cost,
-    });
-    return this.delegate.consume(key, algorithm, now, cost);
+  async consume(request: StoreRequest) {
+    this.calls.push(request);
+    return this.delegate.consume(request);
   }
 
   async peek<TConfig extends AlgorithmConfig>(

@@ -9,9 +9,9 @@ import { PostgresCompatible } from '../types';
 /**
  * Postgres implementation of the **GCRA (Generic Cell Rate Algorithm)**.
  *
- * State lives in `gcra_state`, one row per key, locked with
- * `SELECT ... FOR UPDATE` by `PostgresStore`. The reducer itself is the
- * shared {@link processGCRA} kernel function also used by `@limitkit/memory`.
+ * State lives in `gcra_state`, one row per key, guarded by the anchor row's
+ * lock. The reducer itself is the shared {@link processGCRA} kernel function
+ * also used by `@limitkit/memory`.
  *
  * @extends GCRA
  * @implements {PostgresCompatible<GCRAState>}

@@ -1,5 +1,6 @@
 import { createClient, RedisClientType } from 'redis';
 import { RedisStore, RedisCompatible, gcra } from '../src';
+import { consumeOne } from '../test-utils';
 import { Algorithm, GCRAConfig } from '@limitkit/core';
 
 describe('RedisGCRA', () => {
@@ -37,7 +38,7 @@ describe('RedisGCRA', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= BURST; i++) {
-      const result = await store.consume(key, limiter, now);
+      const result = await consumeOne(store, key, limiter, now);
 
       expect(result.allowed).toBe(true);
       expect(result.remaining).toBe(BURST - i);
@@ -50,10 +51,10 @@ describe('RedisGCRA', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < BURST; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(false);
     expect(result.remaining).toBe(0);
@@ -65,12 +66,12 @@ describe('RedisGCRA', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < BURST; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
     const later = now + INTERVAL * 1000;
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
   });
@@ -79,7 +80,7 @@ describe('RedisGCRA', () => {
     const key = 'gcra-cost';
     const now = 1_000_000;
 
-    const result = await store.consume(key, limiter, now, 3);
+    const result = await consumeOne(store, key, limiter, now, 3);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(0);
@@ -90,9 +91,9 @@ describe('RedisGCRA', () => {
     const key = 'gcra-cost-reject';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, BURST - 1);
+    await consumeOne(store, key, limiter, now, BURST - 1);
 
-    const result = await store.consume(key, limiter, now, 2);
+    const result = await consumeOne(store, key, limiter, now, 2);
 
     expect(result.allowed).toBe(false);
   });
@@ -102,10 +103,10 @@ describe('RedisGCRA', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < BURST; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(false);
     expect(result.availableAt).toBeGreaterThan(0);
@@ -116,11 +117,11 @@ describe('RedisGCRA', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < BURST; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
-    const first = await store.consume(key, limiter, now);
-    const later = await store.consume(key, limiter, now + 500);
+    const first = await consumeOne(store, key, limiter, now);
+    const later = await consumeOne(store, key, limiter, now + 500);
 
     expect(later.availableAt).toBeLessThanOrEqual(first.availableAt!);
   });
@@ -133,7 +134,7 @@ describe('RedisGCRA', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now),
+        consumeOne(store, key, limiter, now),
       ),
     );
 
@@ -147,7 +148,9 @@ describe('RedisGCRA', () => {
     const now = 1_000_000;
 
     const results = await Promise.all(
-      Array.from({ length: 10 }).map(() => store.consume(key, limiter, now, 2)),
+      Array.from({ length: 10 }).map(() =>
+        consumeOne(store, key, limiter, now, 2),
+      ),
     );
 
     const allowed = results.filter((r) => r.allowed).length;
@@ -160,12 +163,12 @@ describe('RedisGCRA', () => {
     const base = 1_000_000;
 
     for (let i = 0; i < BURST; i++) {
-      await store.consume(key, limiter, base);
+      await consumeOne(store, key, limiter, base);
     }
 
     const next = base + 1;
 
-    const result = await store.consume(key, limiter, next);
+    const result = await consumeOne(store, key, limiter, next);
 
     expect(result.allowed).toBe(false);
   });
@@ -174,11 +177,11 @@ describe('RedisGCRA', () => {
     const key = 'gcra-idle';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now);
+    await consumeOne(store, key, limiter, now);
 
     const later = now + 60_000;
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(BURST - 1);

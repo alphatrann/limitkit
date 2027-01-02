@@ -5,6 +5,7 @@ import {
   RateLimitObserver,
   RateLimitRuleResult,
   Store,
+  StoreRequest,
 } from '../src';
 
 class TestFixedWindow extends FixedWindow {}
@@ -30,7 +31,9 @@ function makeStore(
   decide: (key: string) => boolean,
 ): jest.Mocked<Required<Store>> {
   return {
-    consume: jest.fn(async (key: string) => result(decide(key))),
+    consume: jest.fn(async ({ ops }: StoreRequest) =>
+      ops.map(({ key }) => result(decide(key))),
+    ),
     peek: jest.fn(async (key: string) => result(decide(key))),
   } as unknown as jest.Mocked<Required<Store>>;
 }
@@ -54,7 +57,7 @@ describe('RateLimiter.peek', () => {
     expect(store.consume).not.toHaveBeenCalled();
   });
 
-  it('does not short-circuit and reports the first rejecting rule', async () => {
+  it('covers every rule and reports the first rejecting one', async () => {
     const store = makeStore((key) => !isRule(key, 'b') && !isRule(key, 'c'));
     const limiter = new RateLimiter({ rules, store });
 
@@ -66,14 +69,14 @@ describe('RateLimiter.peek', () => {
     expect(store.peek).toHaveBeenCalledTimes(3);
   });
 
-  it('consume still short-circuits on the first rejection', async () => {
+  it('consume reports up to the first rejection', async () => {
     const store = makeStore((key) => !isRule(key, 'b'));
     const limiter = new RateLimiter({ rules, store });
 
     const res = await limiter.consume({});
 
     expect(res.failedRule).toBe('b');
-    expect(store.consume).toHaveBeenCalledTimes(2);
+    expect(res.rules.map((r) => r.name)).toEqual(['a', 'b']);
   });
 
   it('passes the resolved cost to store.peek', async () => {
@@ -86,6 +89,23 @@ describe('RateLimiter.peek', () => {
     await limiter.peek({});
 
     expect(store.peek.mock.calls[0][3]).toBe(3);
+  });
+
+  it('peeks the summed cost of rules sharing a stored key, as consume would charge', async () => {
+    const store = makeStore(() => true);
+    const limiter = new RateLimiter({
+      rules: [
+        { name: 'a', bucket: 'shared', key: 'k', policy, cost: 3 },
+        { name: 'b', bucket: 'shared', key: 'k', policy, cost: 2 },
+      ],
+      store,
+    });
+
+    const res = await limiter.peek({});
+
+    expect(store.peek).toHaveBeenCalledTimes(1);
+    expect(store.peek.mock.calls[0][3]).toBe(5);
+    expect(res.rules.map((r) => r.name)).toEqual(['a', 'b']);
   });
 
   it('respects `when` and `any` groups', async () => {

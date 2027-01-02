@@ -94,6 +94,29 @@ const client = new Redis('redis://localhost:6379');
 new RedisStore(client);
 ```
 
+### Redis Cluster
+
+A limiter checks and charges all of its rules in one script, so on Redis Cluster their keys must be in the same hash slot. If they aren't, Redis answers with a `CROSSSLOT` error. There are two ways to fix this:
+
+- Put the same hash tag in every rule's `key`. Redis picks the slot from the part in braces, so these two rules always share one:
+
+  ```ts
+  rules: [
+    {
+      name: 'tenant',
+      key: (ctx) => `{${ctx.tenantId}}`,
+      policy: fixedWindow({ window: 60, limit: 1000 }),
+    },
+    {
+      name: 'user',
+      key: (ctx) => `{${ctx.tenantId}}:${ctx.userId}`,
+      policy: fixedWindow({ window: 60, limit: 100 }),
+    },
+  ];
+  ```
+
+- Split the rules into separate limiters. Each limiter is then checked on its own, so a request that the second one rejects has already been charged by the first.
+
 ### Policies
 
 `@limitkit/redis` includes implementations of common rate limiting strategies. All your policies have to use the algorithm functions below, imported from `@limitkit/redis`:
@@ -156,7 +179,11 @@ const redisStore = new RedisStore(redis);
 
 // somewhere in code
 const now = Date.now();
-const result = await redisStore.consume(key, shaper, now, 1);
+const [result] = await redisStore.consume({
+  ops: [{ key, algorithm: shaper, cost: 1 }],
+  gate: 0,
+  now,
+});
 // schedule execution based on `availableAt`
 if (result.allowed) setTimeout(() => handleJob(), result.availableAt - now);
 ```

@@ -6,11 +6,12 @@ tools: Read, Edit, Write, Bash, Grep, Glob
 
 # @limitkit/redis
 
-You own `packages/stores/redis`. One Lua script per algorithm does the whole read-modify-write, which is what makes it atomic.
+You own `packages/stores/redis`. Each algorithm has one Lua script, and a request with several rules runs them all inside one generated script, which is what makes `consume` atomic.
 
 ## Where things are
 
-- `src/redis-store.ts`: loads scripts, caches their SHAs, runs `EVALSHA`, and reloads on `NOSCRIPT`.
+- `src/redis-store.ts`: `consume` and `peek`, plus `runScript`, which loads scripts, caches their SHAs, runs `EVALSHA`, and reloads on `NOSCRIPT`.
+- `src/batch-script.ts`: wraps the algorithms' scripts into the one script that a request with several ops runs.
 - `src/algorithms/`: the Lua source and `getLuaArgs` for each algorithm.
 - `src/types/`: `RedisCompatible` and the minimal client interfaces.
 
@@ -20,8 +21,13 @@ You own `packages/stores/redis`. One Lua script per algorithm does the whole rea
 - The scripts don't check for a `cost` above the limit. Each built-in `getLuaArgs` calls `assertCostWithinLimit` first, to match the kernel's `BadArgumentsException`. A new algorithm needs that call too.
 - Scripts return `{allowed, remaining, resetAt, availableAt}`, with `0` meaning no `availableAt`. Lua numbers are truncated to integers on the way out, so round on purpose.
 - `getLuaArgs` appends `'0'` only for a peek. With that flag a script writes nothing: no `HSET`, `ZADD`, `INCR`, eviction, or `PEXPIRE`.
+- A multi-op `consume` depends on that flag too: it runs every op's script as a peek, evaluates the gate, then runs the charged ones again to write.
+- `charge` in the batch script is a hand-written copy of core's `opsToCharge`. Change both together. An op can appear in the gate twice, when rules share a bucket, and must still be written once.
+- A request with one op skips the batch script and runs the algorithm's own script.
+- Batch sources are deduped and sorted, so the same set of algorithms always has the same SHA.
 - Every write path sets a TTL. A key without one leaks.
-- A script may only touch `KEYS[1]` and keys derived from it. Sliding window's `:counter` key is one of these. On Redis Cluster it can land in a different slot, so don't add more without raising it.
+- An algorithm's script may only touch `KEYS[1]` and keys derived from it, because the batch script passes it a one-key `KEYS`. Sliding window's `:counter` key is derived. On Redis Cluster it can land in a different slot unless the key has a hash tag, so don't add more without raising it.
+- The batch script takes one key per op. On Redis Cluster they must share a hash slot, or Redis answers `CROSSSLOT`.
 - Support both clients. node-redis has `scriptLoad`/`evalSha`, and ioredis has `call`/`evalsha`. Both are optional peers, so import neither in `src/`.
 
 ## Before you report

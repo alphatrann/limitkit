@@ -38,9 +38,14 @@ import { assertCostWithinLimit } from '../utils';
  * })
  * const redisStore = new RedisStore(redis);
  *
- * const result = await redisStore.consume(key, shaper, Date.now(), 1);
+ * const now = Date.now();
+ * const [result] = await redisStore.consume({
+ *   ops: [{ key, algorithm: shaper, cost: 1 }],
+ *   gate: 0,
+ *   now,
+ * });
  * // schedule execution based on `availableAt`
- * setTimeout(() => handleJob(), result.availableAt - Date.now());
+ * if (result.allowed) setTimeout(() => handleJob(), result.availableAt - now);
  * ```
  *
  * ## Atomic Execution

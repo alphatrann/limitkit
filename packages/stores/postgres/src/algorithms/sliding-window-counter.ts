@@ -9,10 +9,10 @@ import { PostgresCompatible } from '../types';
 /**
  * Postgres implementation of the **Sliding Window Counter** algorithm.
  *
- * State lives in `sliding_window_counter_state`, one row per key, locked
- * with `SELECT ... FOR UPDATE` by `PostgresStore`. The reducer itself is
- * the shared {@link processSlidingWindowCounter} kernel function also used
- * by `@limitkit/memory`.
+ * State lives in `sliding_window_counter_state`, one row per key, guarded by
+ * the anchor row's lock. The reducer itself is the shared
+ * {@link processSlidingWindowCounter} kernel function also used by
+ * `@limitkit/memory`.
  *
  * @extends SlidingWindowCounter
  * @implements {PostgresCompatible<SlidingWindowCounterState>}

@@ -44,7 +44,10 @@ export interface RateLimitObserver {
   /** Fired once when a `peek()` failed to evaluate; the error still propagates. */
   onPeekError?(payload: LimitEventMap['peek.error']): void;
 
-  /** Fired before each rule is resolved and evaluated. */
+  /**
+   * Fired for each rule just before its outcome. Every rule's events come after
+   * the single store call, or as soon as one of its resolvers throws.
+   */
   onRuleStart?(payload: LimitEventMap['rule.start']): void;
 
   /** Fired when a rule evaluated and the request is within its limit. */
@@ -62,8 +65,8 @@ export interface RateLimitObserver {
   onRuleSkip?(payload: LimitEventMap['rule.skip']): void;
 
   /**
-   * Fired when a rule's `key` / `cost` / `policy` resolver threw, or the store's
-   * `consume` call rejected.
+   * Fired when a rule's `key` / `cost` / `policy` resolver threw, or for every rule
+   * in the call when the store's `consume` rejected.
    */
   onRuleError?(payload: LimitEventMap['rule.error']): void;
 

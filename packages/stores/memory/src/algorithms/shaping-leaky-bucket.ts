@@ -39,7 +39,11 @@ import { InMemoryCompatible, ShapingLeakyBucketState } from '../types';
  *
  * const store = new InMemoryStore();
  *
- * const result = store.consume(key, shaper, Date.now(), 1);
+ * const [result] = await store.consume({
+ *   ops: [{ key, algorithm: shaper, cost: 1 }],
+ *   gate: 0,
+ *   now: Date.now(),
+ * });
  * // schedule execution based on `availableAt`
  * setTimeout(() => handleJob(), result.availableAt - Date.now());
  * ```

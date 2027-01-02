@@ -5,14 +5,15 @@ import { PostgresPoolClientLike } from './postgres-client';
  * Contract for algorithms whose state is a single row in a per-algorithm
  * child table keyed by `state_id` (the anchor row's id).
  *
- * `PostgresStore` drives the shared transaction protocol generically for
- * every algorithm implementing this interface:
+ * `PostgresStore` runs every algorithm implementing this interface the same way,
+ * in one transaction per request:
  *
- * 1. Upsert + lock the anchor row (`rate_limit_state`).
- * 2. `SELECT ... FOR UPDATE` the child row (via `table` + `selectColumns`).
+ * 1. Upsert + lock the anchor row (`rate_limit_state`) of every op.
+ * 2. `SELECT` the child row (via `table` + `selectColumns`). The anchor lock
+ *    already guards it.
  * 3. Run the pure `process()` reducer (imported from `@limitkit/core`'s
  *    shared kernel, so behavior matches `@limitkit/memory` exactly).
- * 4. Upsert the child row (via `toRow()`).
+ * 4. If the op is charged, upsert the child row (via `toRow()`).
  * 5. Commit.
  */
 export interface PostgresCompatible<TState> {
@@ -23,10 +24,10 @@ export interface PostgresCompatible<TState> {
   readonly table: string;
 
   /**
-   * Column list for the `SELECT ... FOR UPDATE` query, with any BIGINT
-   * columns cast to `float8` (e.g. `"tokens, last_refill::float8 AS last_refill"`)
-   * so `pg`'s default type parser returns them as JS numbers without
-   * mutating `pg.types`'s global type-parser registry.
+   * Column list for the child row `SELECT`, with any BIGINT columns cast to
+   * `float8` (e.g. `"tokens, last_refill::float8 AS last_refill"`) so `pg`'s
+   * default type parser returns them as JS numbers without mutating
+   * `pg.types`'s global type-parser registry.
    */
   readonly selectColumns: string;
 
@@ -66,7 +67,9 @@ export interface PostgresLogCompatible {
   readonly logTable: string;
 
   /**
-   * Runs the algorithm's logic against the row-per-request log.
+   * Charges the request against the row-per-request log. The store calls this
+   * only for an op that passed {@link PostgresLogCompatible.peekLog} in the same
+   * transaction.
    *
    * @param client Pooled client already inside the store's transaction.
    * @param table Schema-qualified log table name.
@@ -84,8 +87,9 @@ export interface PostgresLogCompatible {
 
   /**
    * Read-only counterpart of {@link PostgresLogCompatible.processLog}: no
-   * expiry `DELETE`, no `INSERT`, no lock. `stateId` is `-1` when the key has
-   * no anchor row yet.
+   * expiry `DELETE`, no `INSERT`, no lock. `consume` uses it to check an op
+   * before charging, and `peek` to report one. `stateId` is `-1` when the key
+   * has no anchor row yet.
    */
   peekLog(
     client: PostgresPoolClientLike,

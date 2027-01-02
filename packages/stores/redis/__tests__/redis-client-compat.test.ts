@@ -4,6 +4,7 @@ import {
   RedisStore,
   fixedWindow,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('RedisStore client compatibility', () => {
   const algorithm = fixedWindow({
@@ -18,7 +19,7 @@ describe('RedisStore client compatibility', () => {
     };
 
     const store = new RedisStore(redis);
-    const result = await store.consume('user:1', algorithm, 1_000);
+    const result = await consumeOne(store, 'user:1', algorithm, 1_000);
 
     expect(redis.scriptLoad).toHaveBeenCalledWith(algorithm.luaScript);
     expect(redis.evalSha).toHaveBeenCalledWith('node-sha', {
@@ -41,7 +42,7 @@ describe('RedisStore client compatibility', () => {
     };
 
     const store = new RedisStore(redis);
-    const result = await store.consume('user:2', algorithm, 1_000, 2);
+    const result = await consumeOne(store, 'user:2', algorithm, 1_000, 2);
 
     expect(redis.call).toHaveBeenCalledWith(
       'SCRIPT',
@@ -79,7 +80,7 @@ describe('RedisStore client compatibility', () => {
     };
 
     const store = new RedisStore(redis);
-    const result = await store.consume('user:3', algorithm, 1_000);
+    const result = await consumeOne(store, 'user:3', algorithm, 1_000);
 
     expect(redis.scriptLoad).toHaveBeenCalledTimes(2);
     expect(redis.evalSha).toHaveBeenNthCalledWith(1, 'stale-sha', {
@@ -106,7 +107,7 @@ describe('RedisStore client compatibility', () => {
     };
 
     const store = new RedisStore(redis);
-    const result = await store.consume('user:4', algorithm, 1_000);
+    const result = await consumeOne(store, 'user:4', algorithm, 1_000);
 
     expect(redis.call).toHaveBeenCalledTimes(2);
     expect(redis.evalsha).toHaveBeenNthCalledWith(
