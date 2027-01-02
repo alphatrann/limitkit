@@ -96,7 +96,8 @@ export interface ConsumeEvent {
 /**
  * Describes a rule that failed to evaluate — either a `key` / `cost` / `policy`
  * resolver threw, or the store's `consume` call rejected (e.g. the backing
- * database is unreachable).
+ * database is unreachable). One store call covers every rule, so when it fails
+ * each rule gets a `rule.error`, and `consume.error` names the first.
  *
  * This is a value object carried on the `rule.error` / `consume.error` payloads.
  * It is not itself thrown; the original error still propagates out of
@@ -117,6 +118,10 @@ export interface RuleFailure {
 /**
  * Maps each {@link LimitEventName} to the payload passed to the matching
  * {@link RateLimitObserver} handler.
+ *
+ * `durationMs` on `consume.*` is the latency of the whole call. On `rule.*` it runs
+ * from the start of that rule's resolvers to when its events are emitted, after the
+ * store call that covers every rule, so it doesn't measure one rule's work.
  */
 export interface LimitEventMap {
   'consume.start': { event: ConsumeEvent };
@@ -169,8 +174,8 @@ export interface LimitEventMap {
   };
   /**
    * A rule was skipped because its {@link LimitRule.when} predicate resolved
-   * falsy. `event.key` / `event.cost` / `event.policy` are always `undefined` —
-   * none of those resolvers ran — and `durationMs` covers the `when` evaluation.
+   * falsy. `event.key` / `event.cost` / `event.policy` are always `undefined`
+   * because none of those resolvers ran.
    */
   'rule.skip': { event: RuleEvent; durationMs: number };
   'rule.error': {

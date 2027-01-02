@@ -9,6 +9,7 @@ import {
   slidingWindowCounter,
   tokenBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 const now = 1_000_000;
 
@@ -42,11 +43,11 @@ describe.each(algorithms)('InMemoryStore.peek (%s)', (_name, make) => {
   it('reports exactly what the next consume would, without changing it', async () => {
     const store = new InMemoryStore();
     const algo = make();
-    for (let i = 0; i < 3; i++) await store.consume('k', algo, now);
+    for (let i = 0; i < 3; i++) await consumeOne(store, 'k', algo, now);
 
     const first = await store.peek('k', algo, now);
     const second = await store.peek('k', algo, now);
-    const consumed = await store.consume('k', algo, now);
+    const consumed = await consumeOne(store, 'k', algo, now);
 
     expect(second).toEqual(first);
     expect(consumed).toEqual(first);
@@ -55,20 +56,20 @@ describe.each(algorithms)('InMemoryStore.peek (%s)', (_name, make) => {
   it('reports a rejection once the quota is spent, and stays rejected', async () => {
     const store = new InMemoryStore();
     const algo = make();
-    for (let i = 0; i < 5; i++) await store.consume('k', algo, now);
+    for (let i = 0; i < 5; i++) await consumeOne(store, 'k', algo, now);
 
     const first = await store.peek('k', algo, now);
     const second = await store.peek('k', algo, now);
 
     expect(first.allowed).toBe(false);
     expect(second).toEqual(first);
-    expect(await store.consume('k', algo, now)).toEqual(first);
+    expect(await consumeOne(store, 'k', algo, now)).toEqual(first);
   });
 
   it('honors cost', async () => {
     const store = new InMemoryStore();
     const algo = make();
-    await store.consume('k', algo, now, 3);
+    await consumeOne(store, 'k', algo, now, 3);
 
     expect((await store.peek('k', algo, now, 2)).allowed).toBe(true);
     expect((await store.peek('k', algo, now, 3)).allowed).toBe(false);
@@ -79,7 +80,7 @@ describe('InMemoryStore.peek (SlidingWindow log)', () => {
   it('adds no entry and evicts nothing', async () => {
     const store = new InMemoryStore();
     const algo = slidingWindow({ limit: 5, window: 10 });
-    await store.consume('k', algo, now, 2);
+    await consumeOne(store, 'k', algo, now, 2);
     const before = JSON.stringify((store as any).map.get('k'));
 
     await store.peek('k', algo, now + 1_000);

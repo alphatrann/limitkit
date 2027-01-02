@@ -6,6 +6,7 @@ import {
   PostgresStore,
   slidingWindow,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('PostgresSlidingWindow', () => {
   const WINDOW = 5;
@@ -43,7 +44,7 @@ describe('PostgresSlidingWindow', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= LIMIT; i++) {
-      const result = await store.consume(key, limiter, now);
+      const result = await consumeOne(store, key, limiter, now);
 
       expect(result.allowed).toBe(true);
       expect(result.limit).toBe(LIMIT);
@@ -57,10 +58,10 @@ describe('PostgresSlidingWindow', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, now + i * 500);
+      await consumeOne(store, key, limiter, now + i * 500);
     }
 
-    const result = await store.consume(key, limiter, now + LIMIT * 500);
+    const result = await consumeOne(store, key, limiter, now + LIMIT * 500);
 
     expect(result.allowed).toBe(false);
     expect(result.remaining).toBe(0);
@@ -75,12 +76,12 @@ describe('PostgresSlidingWindow', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, now + i * 500);
+      await consumeOne(store, key, limiter, now + i * 500);
     }
 
     const afterWindow = now + LIMIT * 500 + WINDOW * 1000;
 
-    const result = await store.consume(key, limiter, afterWindow);
+    const result = await consumeOne(store, key, limiter, afterWindow);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(LIMIT - 1);
@@ -90,7 +91,7 @@ describe('PostgresSlidingWindow', () => {
     const key = 'sliding-cost';
     const now = 1_000_000;
 
-    const result = await store.consume(key, limiter, now, 3);
+    const result = await consumeOne(store, key, limiter, now, 3);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(LIMIT - 3);
@@ -100,9 +101,9 @@ describe('PostgresSlidingWindow', () => {
     const key = 'sliding-cost-reject';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, LIMIT - 1);
+    await consumeOne(store, key, limiter, now, LIMIT - 1);
 
-    const result = await store.consume(key, limiter, now, 2);
+    const result = await consumeOne(store, key, limiter, now, 2);
 
     expect(result.allowed).toBe(false);
   });
@@ -112,12 +113,12 @@ describe('PostgresSlidingWindow', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, now + i);
+      await consumeOne(store, key, limiter, now + i);
     }
 
     const later = now + WINDOW * 1000 + 1;
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
   });
@@ -130,7 +131,7 @@ describe('PostgresSlidingWindow', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now),
+        consumeOne(store, key, limiter, now),
       ),
     );
 

@@ -6,6 +6,7 @@ import {
   PostgresStore,
   tokenBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('PostgresTokenBucket', () => {
   const CAPACITY = 5;
@@ -43,7 +44,7 @@ describe('PostgresTokenBucket', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= CAPACITY; i++) {
-      const result = await store.consume(key, limiter, now);
+      const result = await consumeOne(store, key, limiter, now);
 
       expect(result.allowed).toBe(true);
       expect(result.remaining).toBe(CAPACITY - i);
@@ -57,10 +58,10 @@ describe('PostgresTokenBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(false);
     expect(result.remaining).toBe(0);
@@ -72,12 +73,12 @@ describe('PostgresTokenBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
     const later = now + 3000; // 3 seconds
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(2);
@@ -89,7 +90,7 @@ describe('PostgresTokenBucket', () => {
 
     const later = now + 60_000;
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(CAPACITY - 1);
@@ -99,7 +100,7 @@ describe('PostgresTokenBucket', () => {
     const key = 'tb-cost';
     const now = 1_000_000;
 
-    const result = await store.consume(key, limiter, now, 3);
+    const result = await consumeOne(store, key, limiter, now, 3);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(CAPACITY - 3);
@@ -109,9 +110,9 @@ describe('PostgresTokenBucket', () => {
     const key = 'tb-cost-reject';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, CAPACITY - 1);
+    await consumeOne(store, key, limiter, now, CAPACITY - 1);
 
-    const result = await store.consume(key, limiter, now, 2);
+    const result = await consumeOne(store, key, limiter, now, 2);
 
     expect(result.allowed).toBe(false);
   });
@@ -124,7 +125,7 @@ describe('PostgresTokenBucket', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now),
+        consumeOne(store, key, limiter, now),
       ),
     );
 
@@ -137,9 +138,9 @@ describe('PostgresTokenBucket', () => {
     const key = 'tb-retry-after';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, CAPACITY);
+    await consumeOne(store, key, limiter, now, CAPACITY);
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     const expectedRetry = now + Math.ceil((1 / REFILL) * 1000);
 

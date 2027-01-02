@@ -82,18 +82,28 @@ function buildInitSql(schema: string): string {
       state_id     BIGINT PRIMARY KEY REFERENCES "${schema}".rate_limit_state (id) ON DELETE CASCADE,
       value        JSONB NOT NULL
     );
+
+    ALTER TABLE "${schema}".fixed_window_state
+      ALTER COLUMN window_start TYPE DOUBLE PRECISION;
+    ALTER TABLE "${schema}".sliding_window_counter_state
+      ALTER COLUMN window_start TYPE DOUBLE PRECISION;
+    ALTER TABLE "${schema}".shaping_leaky_bucket_state
+      ALTER COLUMN next_free_at TYPE DOUBLE PRECISION;
+    ALTER TABLE "${schema}".gcra_state
+      ALTER COLUMN tat TYPE DOUBLE PRECISION;
   `;
 }
 
 /**
  * Idempotently creates the `@limitkit/postgres` schema and tables.
  *
- * Convenience for quick starts, local dev, and tests -- mirrors
- * `sql/001_init.sql`. Production users should prefer their own migration
- * pipeline (Flyway, node-pg-migrate, Prisma migrate, ...) pointed at that
- * file instead.
+ * Convenience for quick starts, local dev, and tests -- runs the same
+ * statements as the files in `sql/`. Production users should prefer their own
+ * migration pipeline (Flyway, node-pg-migrate, Prisma migrate, ...) pointed at
+ * those files instead.
  *
- * Safe to call multiple times.
+ * Safe to call multiple times. Upgrades a schema created by an older version and
+ * keeps its state.
  */
 export async function initSchema(
   pool: PostgresPoolLike,
@@ -110,9 +120,12 @@ export async function initSchema(
  * Postgres has no per-row TTL the way Redis does, so idle keys -- or keys
  * orphaned by a rule's config, algorithm, or `bucket` changing, since
  * `addConfigToKey` mints a new key string for each -- accumulate forever
- * otherwise. Not run
- * automatically by the library; wire this into your own cron/`pg_cron`/
- * scheduled job.
+ * otherwise. Not run automatically by the library; wire this into your own
+ * cron/scheduled job.
+ *
+ * Rows locked by another transaction are skipped rather than waited for. They
+ * are in use, so they aren't stale, and waiting could deadlock with a `consume`
+ * that holds several rows.
  *
  * @returns The number of anchor rows deleted.
  */
@@ -124,7 +137,12 @@ export async function pruneOlderThan(
   assertValidSchemaName(schema);
   const cutoff = Date.now() - olderThanMs;
   const result = await pool.query(
-    `DELETE FROM "${schema}".rate_limit_state WHERE updated_at < to_timestamp($1 / 1000.0)`,
+    `DELETE FROM "${schema}".rate_limit_state
+     WHERE id IN (
+       SELECT id FROM "${schema}".rate_limit_state
+       WHERE updated_at < to_timestamp($1 / 1000.0)
+       FOR UPDATE SKIP LOCKED
+     )`,
     [cutoff],
   );
   return result.rowCount ?? 0;

@@ -53,7 +53,7 @@ if (!result.allowed) {
 }
 ```
 
-The `rules` array is evaluated in order. Once a rule fails, the remaining rules are not evaluated.
+Every rule has to pass. One atomic store call checks all of them and charges them together, so **if any rule rejects, no rule is charged**.
 
 ## Architecture
 
@@ -62,23 +62,22 @@ Each request goes through this pipeline:
 ```
 request
   ↓
-rules
+resolve each rule
   ↓
-key resolution
-  ↓
-policy evaluation
-  ↓
-store update
+check every rule in the store
   ↓
 decision
+  ↓
+charge, if allowed
 ```
 
-Each rule:
+1. Each rule resolves a policy (how to limit), a key (who is being limited), and a cost.
+2. One store call checks every rule without charging any.
+3. If the request is allowed, the same call charges the rules that passed. Otherwise it charges nothing.
 
-1. resolves a key (who is being limited)
-2. selects a policy (how to limit)
-3. consumes quota from the store
-4. returns allow / reject
+The `when`, `policy`, `key`, and `cost` functions of every rule run before the store call, including for clients that end up blocked. If one throws, `consume` throws and nothing is charged. To keep a cheap check in front of an expensive lookup, put the cheap rule in its own limiter and call that first.
+
+Rules that share a `bucket` and resolve to the same key are charged together for the sum of their costs. If that sum is above the limit, or an `any` group separates the rules, `consume` throws `BadArgumentsException`.
 
 ## Rule definition
 
@@ -120,7 +119,7 @@ Use this to enforce:
 
 ### Layered limits
 
-As a rule of thumb, order rules from global scope to user scope. If any rule fails, evaluation stops and the request is rejected.
+As a rule of thumb, order rules from global scope to user scope. If several reject, `failedRule` is the first one.
 
 ```ts
 rules: [
@@ -179,7 +178,7 @@ interface RateLimitResult {
 | `id`         | request id, also present on every emitted observability event |
 | `allowed`    | request permitted or blocked                                  |
 | `failedRule` | the name of the rule that failed, `null` if every rule passes |
-| `rules`      | an array containing the results of all evaluated rules        |
+| `rules`      | one result per rule, in order, up to the one that rejected    |
 
 The result of each evaluated rule is an `IdentifiedRateLimitRuleResult`:
 
@@ -201,6 +200,8 @@ interface IdentifiedRateLimitRuleResult {
 | `resetAt`     | the Unix timestamp (ms) after which the limit for the rule fully resets |
 | `availableAt` | the Unix timestamp (ms) after which the request is allowed by the rule. |
 
+When a request is rejected, a rule that passed wasn't charged. Its `remaining` is what it would have been if the request had gone through, the same number `peek` reports.
+
 ### Peeking without consuming
 
 `limiter.peek(context)` returns the same `RateLimitResult` as `consume`, but
@@ -214,8 +215,8 @@ res.setHeader('X-RateLimit-Remaining', result.rules[0]?.remaining ?? 0);
 ```
 
 - `allowed` reports whether `consume(ctx)` would succeed right now.
-- Every rule is evaluated (no short-circuit on the first rejection), so `rules`
-  is complete; `failedRule` is the first rule that would reject.
+- `rules` doesn't stop at the first rejection, so it covers every rule;
+  `failedRule` is the first one that would reject.
 - Observers receive `peek.start` / `peek.allow` / `peek.reject` / `peek.error`
   (`onPeekStart`, …) instead of `consume.*` / `rule.*`, so consume metrics are
   not skewed.
@@ -229,7 +230,10 @@ res.setHeader('X-RateLimit-Remaining', result.rules[0]?.remaining ?? 0);
 `rule.error` per rule, then `consume.allow` / `consume.reject` / `consume.error`.
 `peek()` emits only `peek.start` then `peek.allow` / `peek.reject` / `peek.error`.
 Every event carries the shared request `id` (also on `RateLimitResult.id`) and
-terminal events carry `durationMs`.
+terminal events carry `durationMs`. Because one store call covers every rule, rule
+events are emitted together after it returns. Use the `consume.*` duration to
+measure latency. If the store call fails, every rule in it gets a `rule.error`, and
+`consume.error` names the first.
 
 An observer is a plain object implementing only the handlers it needs. A handler
 that throws is isolated: it never aborts `consume()`, the rule loop, or the

@@ -6,6 +6,7 @@ import {
   PostgresStore,
   shapingLeakyBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('PostgresShapingLeakyBucket', () => {
   const CAPACITY = 5;
@@ -43,7 +44,7 @@ describe('PostgresShapingLeakyBucket', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= CAPACITY; i++) {
-      const result = await store.consume(key, limiter, now);
+      const result = await consumeOne(store, key, limiter, now);
       expect(result.allowed).toBe(true);
       expect(result.availableAt).toBeDefined();
     }
@@ -54,10 +55,10 @@ describe('PostgresShapingLeakyBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(false);
     expect(result.remaining).toBe(0);
@@ -67,8 +68,8 @@ describe('PostgresShapingLeakyBucket', () => {
     const key = 'slb-schedule';
     const now = 1_000_000;
 
-    const first = await store.consume(key, limiter, now);
-    const second = await store.consume(key, limiter, now);
+    const first = await consumeOne(store, key, limiter, now);
+    const second = await consumeOne(store, key, limiter, now);
 
     expect(second.availableAt).toBeGreaterThan(first.availableAt!);
   });
@@ -81,7 +82,7 @@ describe('PostgresShapingLeakyBucket', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now),
+        consumeOne(store, key, limiter, now),
       ),
     );
 

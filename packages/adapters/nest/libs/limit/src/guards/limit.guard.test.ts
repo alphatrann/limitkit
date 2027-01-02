@@ -3,7 +3,12 @@ import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
 import { ExecutionContext, InternalServerErrorException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { FixedWindow, RateLimiter } from '@limitkit/core';
+import {
+  FixedWindow,
+  RateLimiter,
+  RateLimitRuleResult,
+  StoreRequest,
+} from '@limitkit/core';
 import {
   RATE_LIMIT_CONFIG_METADATA_KEY,
   SKIP_RATE_LIMIT_METADATA_KEY,
@@ -103,8 +108,13 @@ describe('LimitGuard', () => {
     jest.clearAllMocks();
   });
 
+  const storeReturns = (result: RateLimitRuleResult) =>
+    mockStore.consume.mockImplementation(async ({ ops }: StoreRequest) =>
+      ops.map(() => result),
+    );
+
   it('should allow request when under limit', async () => {
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: true,
       limit: 10,
       remaining: 9,
@@ -122,7 +132,7 @@ describe('LimitGuard', () => {
   it('should set headers', async () => {
     const res = { set: jest.fn() };
 
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: true,
       limit: 10,
       remaining: 5,
@@ -144,7 +154,7 @@ describe('LimitGuard', () => {
   });
 
   it('should throw when rate limit exceeded', async () => {
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: false,
       limit: 10,
       remaining: 0,
@@ -170,7 +180,7 @@ describe('LimitGuard', () => {
   });
 
   it('should apply only handler rules when controller is skipped', async () => {
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: true,
       limit: 1,
       remaining: 0,
@@ -200,7 +210,7 @@ describe('LimitGuard', () => {
   });
 
   it('should merge global + controller + handler rules', async () => {
-    mockStore.consume.mockResolvedValue({
+    storeReturns({
       allowed: true,
       limit: 10,
       remaining: 9,

@@ -72,7 +72,11 @@ import { assertCostWithinLimit } from '../utils';
  *   window: 60
  * })
  *
- * const result = await store.consume("user-123", limiter, Date.now())
+ * const [result] = await store.consume({
+ *   ops: [{ key: "user-123", algorithm: limiter, cost: 1 }],
+ *   gate: 0,
+ *   now: Date.now(),
+ * })
  * ```
  *
  * @see FixedWindow
@@ -121,7 +125,7 @@ export class RedisFixedWindow extends FixedWindow implements RedisCompatible {
     -- Persist state
     if shouldConsume then
       redis.call("HSET", key, "start", windowStart, "count", count)
-      redis.call("PEXPIRE", key, window)
+      redis.call("PEXPIRE", key, math.ceil(window))
     end
 
     local remaining = limit - count

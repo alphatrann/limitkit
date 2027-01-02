@@ -115,7 +115,11 @@ const shaper = shapingLeakyBucket({
 const store = new InMemoryStore();
 const now = Date.now();
 
-const result = await store.consume(key, shaper, now, 1);
+const [result] = await store.consume({
+  ops: [{ key, algorithm: shaper, cost: 1 }],
+  gate: 0, // allow the request if op 0 passes
+  now,
+});
 
 // schedule execution based on `availableAt`
 if (result.allowed) setTimeout(() => handleJob(), result.availableAt - now);

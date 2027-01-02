@@ -1,5 +1,6 @@
 import { createClient, RedisClientType } from 'redis';
 import { RedisStore, RedisCompatible, tokenBucket } from '../src';
+import { consumeOne } from '../test-utils';
 import { Algorithm, TokenBucketConfig } from '@limitkit/core';
 
 describe('RedisTokenBucket', () => {
@@ -37,7 +38,7 @@ describe('RedisTokenBucket', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= CAPACITY; i++) {
-      const result = await store.consume(key, limiter, now);
+      const result = await consumeOne(store, key, limiter, now);
 
       expect(result.allowed).toBe(true);
       expect(result.remaining).toBe(CAPACITY - i);
@@ -51,10 +52,10 @@ describe('RedisTokenBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(false);
     expect(result.remaining).toBe(0);
@@ -66,12 +67,12 @@ describe('RedisTokenBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
     const later = now + 3000; // 3 seconds
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(2);
@@ -83,7 +84,7 @@ describe('RedisTokenBucket', () => {
 
     const later = now + 60_000;
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(CAPACITY - 1);
@@ -93,7 +94,7 @@ describe('RedisTokenBucket', () => {
     const key = 'tb-cost';
     const now = 1_000_000;
 
-    const result = await store.consume(key, limiter, now, 3);
+    const result = await consumeOne(store, key, limiter, now, 3);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(CAPACITY - 3);
@@ -103,9 +104,9 @@ describe('RedisTokenBucket', () => {
     const key = 'tb-cost-reject';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, CAPACITY - 1);
+    await consumeOne(store, key, limiter, now, CAPACITY - 1);
 
-    const result = await store.consume(key, limiter, now, 2);
+    const result = await consumeOne(store, key, limiter, now, 2);
 
     expect(result.allowed).toBe(false);
   });
@@ -118,7 +119,7 @@ describe('RedisTokenBucket', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now),
+        consumeOne(store, key, limiter, now),
       ),
     );
 
@@ -132,9 +133,9 @@ describe('RedisTokenBucket', () => {
     const now = 1_000_000;
 
     // empty the bucket
-    await store.consume(key, limiter, now, CAPACITY);
+    await consumeOne(store, key, limiter, now, CAPACITY);
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     const expectedRetry = now + Math.ceil((1 / REFILL) * 1000);
 
@@ -146,9 +147,9 @@ describe('RedisTokenBucket', () => {
     const key = 'tb-reset-empty';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, CAPACITY);
+    await consumeOne(store, key, limiter, now, CAPACITY);
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     const expectedReset = now + (CAPACITY / REFILL) * 1000;
 
@@ -159,9 +160,9 @@ describe('RedisTokenBucket', () => {
     const key = 'tb-retry-after-cost';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, CAPACITY);
+    await consumeOne(store, key, limiter, now, CAPACITY);
 
-    const result = await store.consume(key, limiter, now, 3);
+    const result = await consumeOne(store, key, limiter, now, 3);
 
     const expectedRetry = now + Math.ceil((3 / REFILL) * 1000);
 
@@ -177,7 +178,7 @@ describe('RedisTokenBucket', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now, 2),
+        consumeOne(store, key, limiter, now, 2),
       ),
     );
 
@@ -190,11 +191,11 @@ describe('RedisTokenBucket', () => {
     const key = 'tb-partial';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, CAPACITY);
+    await consumeOne(store, key, limiter, now, CAPACITY);
 
     const halfSecond = now + 500;
 
-    const result = await store.consume(key, limiter, halfSecond);
+    const result = await consumeOne(store, key, limiter, halfSecond);
 
     expect(result.allowed).toBe(false);
   });

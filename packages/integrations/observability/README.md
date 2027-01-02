@@ -75,6 +75,10 @@ A rule whose resolver or store call throws gets `ERROR` status and a recorded ex
 so does its `limitkit.consume` root. `consume()` still throws the original error, and the
 observer never changes control flow.
 
+One store call covers every rule, so if the store throws, all of that request's rule spans are
+marked. Rule spans are written after the call returns and have almost no duration. For latency,
+use the `limitkit.consume` span or the `limitkit.consume.duration` histogram.
+
 ### Metrics
 
 | Metric                      | Type           | Attributes                                                   |

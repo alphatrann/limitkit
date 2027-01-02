@@ -22,10 +22,16 @@ export interface InMemoryCompatible<TState> {
   };
 
   /**
-   * Optional read-only counterpart of {@link InMemoryCompatible.process}: returns
-   * the output `process` would produce, without mutating `state`. Algorithms whose
-   * `process` is already pure (it returns a new state and leaves `state` intact)
-   * can omit this; the store then uses `process(...).output`.
+   * Read-only counterpart of {@link InMemoryCompatible.process}: returns the
+   * output `process` would produce, without mutating `state`.
+   *
+   * Required if `process` mutates `state`. The store checks every op before it
+   * charges any, in `consume` as well as `peek`. Without this method it checks by
+   * calling `process` on the stored state and discarding the new one, so a
+   * mutating `process` would charge requests that are then rejected, and charge
+   * allowed ones twice.
+   *
+   * Omit it if `process` returns a new state and leaves `state` intact.
    */
   peek?(
     state: TState | undefined,

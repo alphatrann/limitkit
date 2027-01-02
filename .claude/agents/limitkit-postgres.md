@@ -6,24 +6,27 @@ tools: Read, Edit, Write, Bash, Grep, Glob
 
 # @limitkit/postgres
 
-You own `packages/stores/postgres`. Each `consume` is one `READ COMMITTED` transaction around a kernel reducer.
+You own `packages/stores/postgres`. Each `consume` is one `READ COMMITTED` transaction that locks every key, checks every op, then charges what `opsToCharge` returns.
 
 ## Where things are
 
 - `src/postgres-store.ts`: the transaction protocol, documented at the top of the class.
 - `src/algorithms/`: `toRow`/`fromRow` mapping plus a call to the core reducer.
 - `src/schema.ts`: `initSchema`, `pruneOlderThan`, and schema name validation.
-- `sql/001_init.sql`: the canonical DDL, which ships in the package.
+- `sql/`: the canonical DDL as numbered files, which ship in the package.
 
 ## What must stay true
 
-- The anchor row in `rate_limit_state` is the lock. Every `consume` upserts it first, and no transaction locks more than one key. That is why there are no deadlocks.
+- The anchor row in `rate_limit_state` is the only lock. Write child and log rows only while holding it.
+- `consume` locks all its anchors before anything else, in sorted key order (plain `<`), and `pruneOlderThan` uses `SKIP LOCKED`. That is why there are no deadlocks. Anything new that locks anchors must do one or the other.
+- `consume` checks every op before it writes any. A rejected or failed request changes no child or log row.
 - Every path commits or rolls back, and always releases the client.
 - `peek` uses plain `SELECT`s: no transaction, no lock, no anchor row.
-- `sql/001_init.sql` and `buildInitSql` in `schema.ts` hold the same DDL. Change both. Existing installs need a new numbered migration, since `IF NOT EXISTS` won't alter a table.
+- The files in `sql/`, run in order, and `buildInitSql` in `schema.ts` produce the same schema. Change both, and never edit a released file. Existing installs need a new numbered migration, since `IF NOT EXISTS` won't alter a table.
 - Child tables cascade on delete, because pruning only deletes anchor rows.
 - Identifiers can't be parameterized. A schema name goes through `assertValidSchemaName` before it reaches SQL, and values are always `$n` parameters.
 - `pg` returns `BIGINT` as a string, so convert it in `fromRow`.
+- Timestamps derived from a config can have fractions of a millisecond. Store them as `DOUBLE PRECISION` and never round them: rounding up shrinks a burst, and rounding down lets extra requests through.
 - Sliding window is the one algorithm outside the kernel. It implements `PostgresLogCompatible` over `sliding_window_log`.
 - `pg` is a peer dependency. Type against `PostgresPoolLike`, not `pg` itself.
 

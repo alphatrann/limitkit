@@ -8,6 +8,7 @@ import {
   slidingWindowCounter,
   tokenBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 const base = 1_000_000;
 
@@ -89,7 +90,7 @@ describe('InMemoryStore Global Tests', () => {
 
     test('should validate the config params before consuming', async () => {
       const limiterSpy = jest.spyOn(limiter, 'validate');
-      await store.consume('user', limiter, base);
+      await consumeOne(store, 'user', limiter, base);
 
       expect(limiterSpy).toHaveBeenCalled();
     });
@@ -98,7 +99,7 @@ describe('InMemoryStore Global Tests', () => {
       let allowed = 0;
 
       for (let i = 0; i < limit; i++) {
-        const r = await store.consume('user', limiter, base);
+        const r = await consumeOne(store, 'user', limiter, base);
         if (r.allowed) allowed++;
       }
 
@@ -107,41 +108,41 @@ describe('InMemoryStore Global Tests', () => {
 
     test('rejects when exceeding limit', async () => {
       for (let i = 0; i < limit; i++) {
-        await store.consume('user', limiter, base);
+        await consumeOne(store, 'user', limiter, base);
       }
 
-      const r = await store.consume('user', limiter, base);
+      const r = await consumeOne(store, 'user', limiter, base);
 
       expect(r.allowed).toBe(false);
     });
 
     test('state persists between requests', async () => {
-      const r1 = await store.consume('user', limiter, base);
-      const r2 = await store.consume('user', limiter, base);
+      const r1 = await consumeOne(store, 'user', limiter, base);
+      const r2 = await consumeOne(store, 'user', limiter, base);
 
       expect(r2.remaining).toBeLessThanOrEqual(r1.remaining);
     });
 
     test('different keys have isolated state', async () => {
-      await store.consume('userA', limiter, base);
+      await consumeOne(store, 'userA', limiter, base);
 
-      const r = await store.consume('userB', limiter, base);
+      const r = await consumeOne(store, 'userB', limiter, base);
 
       expect(r.remaining).toBe(limit - 1);
     });
 
     test('large time jump restores capacity', async () => {
       for (let i = 0; i < limit; i++) {
-        await store.consume('user', limiter, base);
+        await consumeOne(store, 'user', limiter, base);
       }
 
-      const r = await store.consume('user', limiter, base + 60_000);
+      const r = await consumeOne(store, 'user', limiter, base + 60_000);
 
       expect(r.allowed).toBe(true);
     });
 
     test('cost parameter works correctly', async () => {
-      const r = await store.consume('user', limiter, base, 3);
+      const r = await consumeOne(store, 'user', limiter, base, 3);
 
       expect(r.remaining).toBeLessThanOrEqual(limit - 3);
     });
@@ -150,7 +151,7 @@ describe('InMemoryStore Global Tests', () => {
       const promises = [];
 
       for (let i = 0; i < limit * 2; i++) {
-        promises.push(store.consume('user', limiter, base));
+        promises.push(consumeOne(store, 'user', limiter, base));
       }
 
       const results = await Promise.all(promises);
@@ -164,7 +165,7 @@ describe('InMemoryStore Global Tests', () => {
       const costs = [3, 2, 4, 1, 5, 2];
 
       const results = await Promise.all(
-        costs.map((c) => store.consume('user', limiter, base, c)),
+        costs.map((c) => consumeOne(store, 'user', limiter, base, c)),
       );
 
       let acceptedCost = 0;
@@ -180,8 +181,8 @@ describe('InMemoryStore Global Tests', () => {
       const promises = [];
 
       for (let i = 0; i < 10; i++) {
-        promises.push(store.consume('userA', limiter, base));
-        promises.push(store.consume('userB', limiter, base));
+        promises.push(consumeOne(store, 'userA', limiter, base));
+        promises.push(consumeOne(store, 'userB', limiter, base));
       }
 
       const results = await Promise.all(promises);
@@ -195,14 +196,14 @@ describe('InMemoryStore Global Tests', () => {
     });
 
     test('reset is always in the future', async () => {
-      const r = await store.consume('user', limiter, base);
+      const r = await consumeOne(store, 'user', limiter, base);
 
       expect(r.resetAt).toBeGreaterThanOrEqual(base);
     });
 
     test('remaining never negative', async () => {
       for (let i = 0; i < limit * 2; i++) {
-        const r = await store.consume('user', limiter, base);
+        const r = await consumeOne(store, 'user', limiter, base);
 
         expect(r.remaining).toBeGreaterThanOrEqual(0);
       }
@@ -215,7 +216,7 @@ describe('InMemoryStore Global Tests', () => {
       );
 
       const results = await Promise.all(
-        costs.map((c) => store.consume('user', limiter, base, c)),
+        costs.map((c) => consumeOne(store, 'user', limiter, base, c)),
       );
 
       let acceptedCost = 0;

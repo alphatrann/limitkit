@@ -1,5 +1,14 @@
+import { readdirSync, readFileSync } from 'fs';
+import { join } from 'path';
 import { Pool } from 'pg';
-import { fixedWindow, initSchema, PostgresStore, pruneOlderThan } from '../src';
+import {
+  fixedWindow,
+  gcra,
+  initSchema,
+  PostgresStore,
+  pruneOlderThan,
+} from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('schema', () => {
   let pool: Pool;
@@ -46,6 +55,62 @@ describe('schema', () => {
     await expect(initSchema(pool, 'bad; schema')).rejects.toThrow();
   });
 
+  describe('sql files', () => {
+    const SQL_DIR = join(__dirname, '../sql');
+    const SCHEMA = 'limitkit_sql_files';
+    const runFile = (file: string) =>
+      pool.query(
+        readFileSync(join(SQL_DIR, file), 'utf8').replace(
+          /\blimitkit\b/g,
+          SCHEMA,
+        ),
+      );
+    const columns = async (schema: string) =>
+      (
+        await pool.query(
+          `SELECT table_name, column_name, data_type, is_nullable
+           FROM information_schema.columns WHERE table_schema = $1
+           ORDER BY table_name, ordinal_position`,
+          [schema],
+        )
+      ).rows;
+    const drop = () => pool.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+
+    beforeEach(drop);
+    afterEach(drop);
+
+    it('produce the same tables as initSchema', async () => {
+      await initSchema(pool);
+      for (const file of readdirSync(SQL_DIR).sort()) await runFile(file);
+
+      expect(await columns(SCHEMA)).toEqual(await columns('limitkit'));
+    });
+
+    it('initSchema upgrades a 1.x schema and keeps its state', async () => {
+      await runFile('001_init.sql');
+      const store = new PostgresStore(pool, SCHEMA);
+      const whole = gcra({ burst: 3, interval: 1 });
+      const fractional = gcra({ burst: 3, interval: 1 / 3 });
+      await consumeOne(store, 'whole', whole, 1_000_000, 2);
+      await expect(
+        consumeOne(store, 'fractional', fractional, 1_000_000),
+      ).rejects.toThrow('bigint');
+
+      await initSchema(pool, SCHEMA);
+
+      const { allowed, remaining } = await consumeOne(
+        store,
+        'whole',
+        whole,
+        1_000_000,
+      );
+      expect({ allowed, remaining }).toEqual({ allowed: true, remaining: 0 });
+      expect(
+        (await consumeOne(store, 'fractional', fractional, 1_000_000)).allowed,
+      ).toBe(true);
+    });
+  });
+
   describe('pruneOlderThan', () => {
     beforeEach(async () => {
       await initSchema(pool);
@@ -56,7 +121,7 @@ describe('schema', () => {
       const store = new PostgresStore(pool);
       const limiter = fixedWindow({ window: 60, limit: 10 });
 
-      await store.consume('stale-key', limiter, Date.now());
+      await consumeOne(store, 'stale-key', limiter, Date.now());
 
       await pool.query(
         "UPDATE limitkit.rate_limit_state SET updated_at = now() - interval '2 days' WHERE key = $1",
@@ -82,7 +147,7 @@ describe('schema', () => {
       const store = new PostgresStore(pool);
       const limiter = fixedWindow({ window: 60, limit: 10 });
 
-      await store.consume('fresh-key', limiter, Date.now());
+      await consumeOne(store, 'fresh-key', limiter, Date.now());
 
       const deleted = await pruneOlderThan(pool, 24 * 60 * 60 * 1000);
       expect(deleted).toBe(0);

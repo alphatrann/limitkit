@@ -10,7 +10,7 @@ Each package is versioned on its own. Its `CHANGELOG.md` lists its releases.
 
 **Sentinel** (high availability / automatic failover): The existing `RedisStore` accepts any Redis-compatible client. `ioredis` supports Sentinel natively, so this likely already works. The goal is documentation and test coverage against a real Sentinel setup.
 
-**Cluster** (horizontal sharding): Single-key Lua scripts already work because each key maps to one slot. Constraint: any future multi-key atomic operations would require Redis hash tags (`{prefix}:key`) to ensure co-location. Constraints will be documented and tested.
+**Cluster** (horizontal sharding): A limiter with one rule works, because its key maps to one slot. A limiter with several rules runs them in one Lua script, so their keys need a shared hash tag (`{prefix}:key`) or Redis rejects the call with `CROSSSLOT`. The goal is test coverage against a real cluster.
 
 ### Fastify adapter (`@limitkit/fastify`)
 
@@ -18,13 +18,17 @@ Fastify is growing quickly and is underserved by existing rate limiting librarie
 
 ## Shipped
 
+### Atomic multi-rule consume
+
+`limiter.consume(ctx)` checks every rule and charges them in one atomic store call, so a rejected request charges no rule. Memory does it in one synchronous block, Redis in one Lua script, and PostgreSQL in one transaction. Custom stores implement the same `consume({ ops, gate, now })` contract; see [adding new stores](./CONTRIBUTING.md#adding-new-stores).
+
 ### `peek(ctx)`: evaluate rules without consuming
 
 `limiter.peek(ctx)` reports what `consume(ctx)` would return without writing anything, backed by an optional `Store.peek` implemented by the memory, Redis (same Lua scripts, with a no-write flag), and PostgreSQL (plain `SELECT`, no lock) stores. Observers get `peek.*` events. See the [core README](./packages/core/README.md#peeking-without-consuming).
 
 ### PostgreSQL store (`@limitkit/postgres`)
 
-A durable store for teams that don't run Redis. Each `consume()` is one transaction that locks a single row per key and runs the same reducers as the memory store. The sliding window keeps one row per request instead. See the [Postgres README](./packages/stores/postgres/README.md#how-it-works).
+A durable store for teams that don't run Redis. Each `consume()` is one transaction that locks one row per rule and runs the same reducers as the memory store. The sliding window keeps one row per request instead. See the [Postgres README](./packages/stores/postgres/README.md#how-it-works).
 
 ### Observability via OpenTelemetry (`@limitkit/otel`)
 

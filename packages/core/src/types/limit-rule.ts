@@ -4,9 +4,9 @@ import { AlgorithmConfig } from './algorithm-config';
 /**
  * Defines a single rate limiting rule with its associated algorithm and constraints.
  *
- * Rules are evaluated in order, and the rate limiter returns the result of the first
- * rule that reaches its limit. This allows for layered rate limiting (e.g., per-user
- * and per-IP limits simultaneously).
+ * All rules are checked together, and none is charged unless the request passes. If
+ * several reject, the first is reported. This allows for layered rate limiting
+ * (e.g., per-user and per-IP limits simultaneously).
  *
  * @template C The context type used to dynamically determine rule parameters.
  */
@@ -33,6 +33,10 @@ export interface LimitRule<C = unknown> {
    * resolved key, algorithm, and algorithm config also match — the scope is one
    * segment of the store key, not the whole of it — so a shared bucket cannot
    * make a token-bucket rule and a fixed-window rule collide.
+   *
+   * Rules that share a counter within one request are charged once for the sum of
+   * their costs. They can't sit in different branches of an `any` group: that throws
+   * `BadArgumentsException`.
    *
    * Changing `bucket` (like changing the algorithm or its config) points the
    * rule at a fresh counter; the old state is left to expire.
@@ -115,10 +119,12 @@ type PolicyResolver<C> =
 /**
  * A set of rules (or nested groups) combined under one combinator.
  *
- * - `all`: every child must allow; evaluation short-circuits on the first reject.
- * - `any`: allowed if at least one evaluated child allows. **Every** child is
- *   still evaluated (and so consumes), and the group rejects only if every
- *   evaluated child rejects. Use {@link LimitRule.when} on a child for lazy OR.
+ * - `all`: every child must allow.
+ * - `any`: allowed if at least one evaluated child allows, and **every** child that
+ *   allows is charged. Rejects only if every evaluated child rejects. Use
+ *   {@link LimitRule.when} on a child for lazy OR.
+ *
+ * A nested group that rejects charges nothing inside it.
  *
  * Children skipped through `when` are neutral: they neither allow nor reject.
  * A group whose children are all skipped (or empty) allows.

@@ -68,7 +68,11 @@ import { assertCostWithinLimit } from '../utils';
  *   window: 60
  * })
  *
- * const result = await store.consume("user-123", limiter, Date.now())
+ * const [result] = await store.consume({
+ *   ops: [{ key: "user-123", algorithm: limiter, cost: 1 }],
+ *   gate: 0,
+ *   now: Date.now(),
+ * })
  * ```
  *
  * @see SlidingWindow
@@ -88,7 +92,7 @@ export class RedisSlidingWindow
     local shouldConsume = ARGV[5] ~= "0"
 
     -- entries with score <= now - window are expired; a peek only ignores them
-    local cutoff = now - window
+    local cutoff = math.floor(now - window) -- scores are whole ms
     local size
     if shouldConsume then
       redis.call("ZREMRANGEBYSCORE", key, "-inf", cutoff)
@@ -120,8 +124,8 @@ export class RedisSlidingWindow
         redis.call("ZADD", key, now, member)
       end
 
-      redis.call("PEXPIRE", key, window)
-      redis.call("PEXPIRE", key .. ":counter", window)
+      redis.call("PEXPIRE", key, math.ceil(window))
+      redis.call("PEXPIRE", key .. ":counter", math.ceil(window))
     end
 
     local remaining = limit - (size + cost)

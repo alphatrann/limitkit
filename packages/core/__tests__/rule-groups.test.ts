@@ -1,4 +1,10 @@
-import { FixedWindow, LimitRule, RateLimiter, RuleOrGroup } from '../src';
+import {
+  FixedWindow,
+  LimitRule,
+  RateLimiter,
+  RuleOrGroup,
+  StoreRequest,
+} from '../src';
 
 class TestFixedWindow extends FixedWindow {}
 
@@ -19,12 +25,14 @@ describe('RateLimiter rule groups', () => {
   // Rules named in `rejecting` are rejected by the store; all others allow.
   const makeLimiter = (rules: RuleOrGroup<unknown>[], rejecting: string[]) => {
     const store = {
-      consume: jest.fn(async (key: string) => ({
-        allowed: !rejecting.some((n) => key.startsWith(`ratelimit:${n}:`)),
-        limit: 10,
-        remaining: 0,
-        resetAt: 0,
-      })),
+      consume: jest.fn(async ({ ops }: StoreRequest) =>
+        ops.map(({ key }) => ({
+          allowed: !rejecting.some((n) => key.startsWith(`ratelimit:${n}:`)),
+          limit: 10,
+          remaining: 0,
+          resetAt: 0,
+        })),
+      ),
     };
     return { limiter: new RateLimiter({ rules, store }), store };
   };
@@ -37,7 +45,7 @@ describe('RateLimiter rule groups', () => {
     const result = await limiter.consume({});
     expect(result.allowed).toBe(true);
     expect(result.failedRule).toBeNull();
-    expect(store.consume).toHaveBeenCalledTimes(2);
+    expect(store.consume).toHaveBeenCalledTimes(1);
     expect(result.rules.map((r) => r.name)).toEqual(['a', 'b']);
   });
 
@@ -60,23 +68,23 @@ describe('RateLimiter rule groups', () => {
     expect((await limiter.consume({})).failedRule).toBe('budgets');
   });
 
-  it('all: short-circuits on the first reject', async () => {
-    const { limiter, store } = makeLimiter(
+  it('all: reports up to the first reject', async () => {
+    const { limiter } = makeLimiter(
       [{ mode: 'all', rules: [rule('a'), rule('b')] }],
       ['a'],
     );
     const result = await limiter.consume({});
     expect(result.failedRule).toBe('a');
-    expect(store.consume).toHaveBeenCalledTimes(1);
+    expect(result.rules.map((r) => r.name)).toEqual(['a']);
   });
 
-  it('a rejecting group short-circuits the remaining top-level rules', async () => {
-    const { limiter, store } = makeLimiter(
+  it('a rejecting group ends the report before the remaining top-level rules', async () => {
+    const { limiter } = makeLimiter(
       [{ mode: 'any', rules: [rule('a'), rule('b')] }, rule('c')],
       ['a', 'b'],
     );
-    await limiter.consume({});
-    expect(store.consume).toHaveBeenCalledTimes(2);
+    const result = await limiter.consume({});
+    expect(result.rules.map((r) => r.name)).toEqual(['a', 'b']);
   });
 
   it('nests groups', async () => {
@@ -142,12 +150,9 @@ describe('RateLimiter rule groups', () => {
 
 describe('RateLimiter.extend', () => {
   const store = {
-    consume: jest.fn(async () => ({
-      allowed: true,
-      limit: 10,
-      remaining: 5,
-      resetAt: 0,
-    })),
+    consume: jest.fn(async ({ ops }: StoreRequest) =>
+      ops.map(() => ({ allowed: true, limit: 10, remaining: 5, resetAt: 0 })),
+    ),
   };
 
   it('returns a new limiter with rules appended, sharing store and observers', async () => {

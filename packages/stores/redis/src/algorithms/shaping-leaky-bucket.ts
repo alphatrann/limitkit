@@ -38,9 +38,14 @@ import { assertCostWithinLimit } from '../utils';
  * })
  * const redisStore = new RedisStore(redis);
  *
- * const result = await redisStore.consume(key, shaper, Date.now(), 1);
+ * const now = Date.now();
+ * const [result] = await redisStore.consume({
+ *   ops: [{ key, algorithm: shaper, cost: 1 }],
+ *   gate: 0,
+ *   now,
+ * });
  * // schedule execution based on `availableAt`
- * setTimeout(() => handleJob(), result.availableAt - Date.now());
+ * if (result.allowed) setTimeout(() => handleJob(), result.availableAt - now);
  * ```
  *
  * ## Atomic Execution
@@ -94,10 +99,11 @@ export class RedisShapingLeakyBucket
 
     if queueSize + cost > capacity then
       local reset = now + math.ceil(queueSize / leakRate * 1000)
-      return {0, 0, reset, nextFreeAt}
+      return {0, 0, reset, math.ceil(nextFreeAt)}
     end
 
-    nextFreeAt = nextFreeAt + math.ceil(cost / leakRate * 1000)
+    -- keep the fraction: rounding here would shrink the bucket
+    nextFreeAt = nextFreeAt + cost / leakRate * 1000
 
     if shouldConsume then
       redis.call("HSET", key, "nextFreeAt", nextFreeAt)
@@ -109,7 +115,7 @@ export class RedisShapingLeakyBucket
     local remaining = math.max(0, math.floor(capacity - queueSize))
     local reset = now + math.ceil(queueSize / leakRate * 1000)
 
-    return {1, remaining, reset, nextFreeAt}
+    return {1, remaining, reset, math.ceil(nextFreeAt)}
   `;
 
   get limit(): number {

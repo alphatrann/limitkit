@@ -10,6 +10,7 @@ import {
   slidingWindowCounter,
   tokenBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 const now = 1_000_000;
 
@@ -59,18 +60,18 @@ describe('RedisStore.peek (ioredis)', () => {
 
     it('reports exactly what the next consume would, without changing it', async () => {
       const algo = make();
-      for (let i = 0; i < 3; i++) await store.consume('k', algo, now);
+      for (let i = 0; i < 3; i++) await consumeOne(store, 'k', algo, now);
 
       const first = await store.peek('k', algo, now);
       const second = await store.peek('k', algo, now);
 
       expect(second).toEqual(first);
-      expect(await store.consume('k', algo, now)).toEqual(first);
+      expect(await consumeOne(store, 'k', algo, now)).toEqual(first);
     });
 
     it('stays rejected once the quota is spent', async () => {
       const algo = make();
-      for (let i = 0; i < 5; i++) await store.consume('k', algo, now);
+      for (let i = 0; i < 5; i++) await consumeOne(store, 'k', algo, now);
 
       const first = await store.peek('k', algo, now);
 

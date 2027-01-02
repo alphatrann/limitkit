@@ -117,7 +117,7 @@ export class RedisSlidingWindowCounter
     count = count + cost
     if shouldConsume then
       redis.call("HSET", key, "start", windowStart, "count", count, "prev", prevCount)
-      redis.call("PEXPIRE", key, window * 2)
+      redis.call("PEXPIRE", key, math.ceil(window * 2))
     end
 
     local remaining = math.max(

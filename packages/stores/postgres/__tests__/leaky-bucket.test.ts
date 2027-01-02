@@ -6,6 +6,7 @@ import {
   PostgresCompatible,
   PostgresStore,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('PostgresLeakyBucket', () => {
   const CAPACITY = 5;
@@ -43,7 +44,7 @@ describe('PostgresLeakyBucket', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= CAPACITY; i++) {
-      const result = await store.consume(key, limiter, now);
+      const result = await consumeOne(store, key, limiter, now);
       expect(result.allowed).toBe(true);
     }
   });
@@ -53,10 +54,10 @@ describe('PostgresLeakyBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(false);
     expect(result.remaining).toBe(0);
@@ -67,12 +68,12 @@ describe('PostgresLeakyBucket', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < CAPACITY; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
     const later = now + 3000;
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
   });
@@ -81,7 +82,7 @@ describe('PostgresLeakyBucket', () => {
     const key = 'lb-cost';
     const now = 1_000_000;
 
-    const result = await store.consume(key, limiter, now, 3);
+    const result = await consumeOne(store, key, limiter, now, 3);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(CAPACITY - 3);
@@ -95,7 +96,7 @@ describe('PostgresLeakyBucket', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now),
+        consumeOne(store, key, limiter, now),
       ),
     );
 

@@ -63,9 +63,7 @@ describe('RateLimiter lifecycle events', () => {
 
   it('emits start -> rule.start/allow per rule -> consume.allow, sharing one id', async () => {
     const store = makeStore();
-    store.consume
-      .mockResolvedValueOnce(allow(9))
-      .mockResolvedValueOnce(allow(4));
+    store.consume.mockResolvedValueOnce([allow(9), allow(4)]);
 
     const observer = new RecordingObserver();
     const limiter = new RateLimiter({
@@ -96,7 +94,7 @@ describe('RateLimiter lifecycle events', () => {
 
   it('emits rule.start -> rule.skip (not rule.allow/reject) for a rule gated off by when', async () => {
     const store = makeStore();
-    store.consume.mockResolvedValue(allow());
+    store.consume.mockResolvedValue([allow()]);
 
     const observer = new RecordingObserver();
     const limiter = new RateLimiter({
@@ -133,7 +131,7 @@ describe('RateLimiter lifecycle events', () => {
 
   it('populates the rule.allow payload with resolved key, cost, policy, result and duration', async () => {
     const store = makeStore();
-    store.consume.mockResolvedValue(allow(7));
+    store.consume.mockResolvedValue([allow(7)]);
 
     const observer = new RecordingObserver();
     const limiter = new RateLimiter({
@@ -158,7 +156,7 @@ describe('RateLimiter lifecycle events', () => {
 
   it('defaults cost to 1 in the rule payload', async () => {
     const store = makeStore();
-    store.consume.mockResolvedValue(allow());
+    store.consume.mockResolvedValue([allow()]);
 
     const observer = new RecordingObserver();
     const limiter = new RateLimiter({
@@ -172,11 +170,9 @@ describe('RateLimiter lifecycle events', () => {
     expect(observer.payloadFor('rule.allow').event.cost).toBe(1);
   });
 
-  it('short-circuits on reject: later rules emit nothing and consume.reject carries the failed result', async () => {
+  it('stops reporting at the first reject: later rules emit nothing and consume.reject carries the failed result', async () => {
     const store = makeStore();
-    store.consume
-      .mockResolvedValueOnce(allow())
-      .mockResolvedValueOnce(reject());
+    store.consume.mockResolvedValueOnce([allow(), reject(), allow()]);
 
     const observer = new RecordingObserver();
     const limiter = new RateLimiter({
@@ -199,7 +195,8 @@ describe('RateLimiter lifecycle events', () => {
       'rule.reject',
       'consume.reject',
     ]);
-    expect(store.consume).toHaveBeenCalledTimes(2);
+    expect(store.consume).toHaveBeenCalledTimes(1);
+    expect(result.rules.map((r) => r.name)).toEqual(['r1', 'r2']);
 
     const consumeReject = observer.payloadFor('consume.reject');
     expect(consumeReject.result).toBe(result);
@@ -238,6 +235,64 @@ describe('RateLimiter lifecycle events', () => {
     expect(observer.payloadFor('consume.error').failure.error).toBe(boom);
   });
 
+  it('reports a store failure on every rule in the call, naming the first in consume.error', async () => {
+    const store = makeStore();
+    store.consume.mockRejectedValue(new Error('redis down'));
+
+    const observer = new RecordingObserver();
+    const limiter = new RateLimiter({
+      store: store as any,
+      rules: [
+        { name: 'r1', key: 'a', policy },
+        { name: 'off', key: 'b', policy, when: false },
+        { name: 'r2', key: 'c', policy },
+      ],
+      observers: [observer],
+    });
+
+    await expect(limiter.consume({})).rejects.toThrow('redis down');
+
+    expect(observer.names).toEqual([
+      'consume.start',
+      'rule.start',
+      'rule.error',
+      'rule.start',
+      'rule.error',
+      'consume.error',
+    ]);
+    expect(observer.payloadFor('consume.error').failure.ruleName).toBe('r1');
+  });
+
+  it('reports only the failing rule when a later resolver throws, and never calls the store', async () => {
+    const store = makeStore();
+    const observer = new RecordingObserver();
+    const limiter = new RateLimiter({
+      store: store as any,
+      rules: [
+        { name: 'r1', key: 'a', policy },
+        {
+          name: 'r2',
+          key: () => {
+            throw new Error('lookup failed');
+          },
+          policy,
+        },
+      ],
+      observers: [observer],
+    });
+
+    await expect(limiter.consume({})).rejects.toThrow('lookup failed');
+
+    expect(observer.names).toEqual([
+      'consume.start',
+      'rule.start',
+      'rule.error',
+      'consume.error',
+    ]);
+    expect(observer.payloadFor('rule.error').failure.ruleName).toBe('r2');
+    expect(store.consume).not.toHaveBeenCalled();
+  });
+
   it('emits rule.error with a partial event when key resolution fails (rule.start already fired)', async () => {
     const store = makeStore();
 
@@ -267,7 +322,7 @@ describe('RateLimiter lifecycle events', () => {
 
   it('isolates a throwing observer: onObserverError is called, other observers still run, result is unchanged', async () => {
     const store = makeStore();
-    store.consume.mockResolvedValue(allow());
+    store.consume.mockResolvedValue([allow()]);
 
     const onObserverError = jest.fn();
     const broken: RateLimitObserver = {
@@ -297,7 +352,7 @@ describe('RateLimiter lifecycle events', () => {
 
   it('swallows an onObserverError that itself throws', async () => {
     const store = makeStore();
-    store.consume.mockResolvedValue(allow());
+    store.consume.mockResolvedValue([allow()]);
 
     const limiter = new RateLimiter({
       store: store as any,
@@ -319,7 +374,7 @@ describe('RateLimiter lifecycle events', () => {
 
   it('subscribe() returns a disposer that removes the observer', async () => {
     const store = makeStore();
-    store.consume.mockResolvedValue(allow());
+    store.consume.mockResolvedValue([allow()]);
 
     const observer = new RecordingObserver();
     const limiter = new RateLimiter({
@@ -339,7 +394,7 @@ describe('RateLimiter lifecycle events', () => {
 
   it('carries observers through an Express-style clone from limiter.config', async () => {
     const store = makeStore();
-    store.consume.mockResolvedValue(allow());
+    store.consume.mockResolvedValue([allow()]);
 
     const observer = new RecordingObserver();
     const base = new RateLimiter({

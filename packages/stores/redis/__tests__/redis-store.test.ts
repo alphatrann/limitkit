@@ -11,6 +11,7 @@ import {
   shapingLeakyBucket,
   RedisShapingLeakyBucket,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 import { Algorithm, BadArgumentsException } from '@limitkit/core';
 
@@ -80,7 +81,7 @@ describe('RedisStore Integration', () => {
     const key = 'store-basic';
     const now = 1_000_000;
 
-    const result = await store.consume(key, algo, now);
+    const result = await consumeOne(store, key, algo, now);
 
     expect(result.allowed).toBe(true);
     expect(result.limit).toBe(algo.limit);
@@ -105,14 +106,14 @@ describe('RedisStore Integration', () => {
       const now = 1_000_000;
 
       await expect(
-        store.consume(key, algo, now, algo.limit + 1),
+        consumeOne(store, key, algo, now, algo.limit + 1),
       ).rejects.toThrow(BadArgumentsException);
       await expect(store.peek(key, algo, now, algo.limit + 1)).rejects.toThrow(
         BadArgumentsException,
       );
       expect(await redis.dbSize()).toBe(0);
 
-      const atLimit = await store.consume(key, algo, now, algo.limit);
+      const atLimit = await consumeOne(store, key, algo, now, algo.limit);
       expect(atLimit.allowed).toBe(true);
     },
   );
@@ -133,8 +134,8 @@ describe('RedisStore Integration', () => {
 
     const spy = jest.spyOn(redis, 'scriptLoad');
 
-    await freshStore.consume(key, limiter, now);
-    await freshStore.consume(key, limiter, now);
+    await consumeOne(freshStore, key, limiter, now);
+    await consumeOne(freshStore, key, limiter, now);
 
     expect(spy).toHaveBeenCalledTimes(1);
   });
@@ -150,11 +151,11 @@ describe('RedisStore Integration', () => {
     const key = 'store-noscript';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now);
+    await consumeOne(store, key, limiter, now);
 
     await redis.scriptFlush();
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(true);
   });
@@ -171,7 +172,7 @@ describe('RedisStore Integration', () => {
       const key = 'retry-contract';
       const now = 1_000_000;
 
-      const result = await store.consume(key, algo, now);
+      const result = await consumeOne(store, key, algo, now);
 
       expect(result.allowed).toBe(true);
       if (algo instanceof RedisShapingLeakyBucket)
@@ -193,7 +194,7 @@ describe('RedisStore Integration', () => {
       const now = 1_000_000;
 
       const results = await Promise.all(
-        Array.from({ length: 50 }).map(() => store.consume(key, algo, now)),
+        Array.from({ length: 50 }).map(() => consumeOne(store, key, algo, now)),
       );
 
       const allowed = results.filter((r) => r.allowed).length;
@@ -212,7 +213,7 @@ describe('RedisStore Integration', () => {
     const key = 'store-cost';
     const now = 1_000_000;
 
-    const result = await store.consume(key, algo, now, 2);
+    const result = await consumeOne(store, key, algo, now, 2);
 
     expect(typeof result.allowed).toBe('boolean');
   });
@@ -229,7 +230,7 @@ describe('RedisStore Integration', () => {
       const key = 'store-contract';
       const now = 1_000_000;
 
-      const result = await store.consume(key, algo, now);
+      const result = await consumeOne(store, key, algo, now);
 
       expect(result).toHaveProperty('allowed');
       expect(result).toHaveProperty('limit');
@@ -257,7 +258,7 @@ describe('RedisStore Integration', () => {
 
         const cost = 1 + Math.floor(Math.random() * 3);
 
-        const result = await store.consume(key, algo, now, cost);
+        const result = await consumeOne(store, key, algo, now, cost);
 
         /**
          * Basic invariants

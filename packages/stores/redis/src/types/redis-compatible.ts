@@ -3,7 +3,16 @@
  */
 export interface RedisCompatible {
   /**
-   * The content of the Lua script
+   * The Lua script that checks one key and, unless told not to, charges it.
+   *
+   * It must write nothing when `shouldConsume` is `false`: no state, no TTL, no
+   * new key. Both `peek()` and a `consume()` with several rules depend on this,
+   * because `consume()` checks every rule that way before it charges any. A
+   * script that writes anyway charges rejected requests and double-charges
+   * allowed ones.
+   *
+   * With several rules the script is wrapped in a Lua function, so it may only
+   * use `KEYS[1]` and the `ARGV` from {@link RedisCompatible.getLuaArgs}.
    */
   readonly luaScript: string;
 

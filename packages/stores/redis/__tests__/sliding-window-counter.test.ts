@@ -1,5 +1,6 @@
 import { createClient, RedisClientType } from 'redis';
 import { RedisStore, RedisCompatible, slidingWindowCounter } from '../src';
+import { consumeOne } from '../test-utils';
 
 import { Algorithm, SlidingWindowCounterConfig } from '@limitkit/core';
 
@@ -38,7 +39,7 @@ describe('RedisSlidingWindowCounter', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= LIMIT; i++) {
-      const result = await store.consume(key, limiter, now);
+      const result = await consumeOne(store, key, limiter, now);
 
       expect(result.allowed).toBe(true);
       expect(result.remaining).toBe(LIMIT - i);
@@ -52,10 +53,10 @@ describe('RedisSlidingWindowCounter', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, now + i * 200);
+      await consumeOne(store, key, limiter, now + i * 200);
     }
 
-    const result = await store.consume(key, limiter, now + LIMIT * 200);
+    const result = await consumeOne(store, key, limiter, now + LIMIT * 200);
 
     expect(result.allowed).toBe(false);
     expect(result.remaining).toBe(0);
@@ -70,12 +71,12 @@ describe('RedisSlidingWindowCounter', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
     const later = now + WINDOW * 2000;
 
-    const result = await store.consume(key, limiter, later);
+    const result = await consumeOne(store, key, limiter, later);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(LIMIT - 1);
@@ -86,12 +87,12 @@ describe('RedisSlidingWindowCounter', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, now);
+      await consumeOne(store, key, limiter, now);
     }
 
     const halfway = now + WINDOW * 500;
 
-    const result = await store.consume(key, limiter, halfway);
+    const result = await consumeOne(store, key, limiter, halfway);
 
     // previous window should partially count
     expect(result.allowed).toBe(false);
@@ -102,10 +103,10 @@ describe('RedisSlidingWindowCounter', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, now + i * 200);
+      await consumeOne(store, key, limiter, now + i * 200);
     }
 
-    const result = await store.consume(key, limiter, now + LIMIT * 200);
+    const result = await consumeOne(store, key, limiter, now + LIMIT * 200);
 
     const expectedRetry = now + WINDOW * 1000;
 
@@ -116,7 +117,7 @@ describe('RedisSlidingWindowCounter', () => {
     const key = 'swc-cost';
     const now = 1_000_000;
 
-    const result = await store.consume(key, limiter, now, 3);
+    const result = await consumeOne(store, key, limiter, now, 3);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(LIMIT - 3);
@@ -126,9 +127,9 @@ describe('RedisSlidingWindowCounter', () => {
     const key = 'swc-cost-reject';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, LIMIT - 1);
+    await consumeOne(store, key, limiter, now, LIMIT - 1);
 
-    const result = await store.consume(key, limiter, now, 2);
+    const result = await consumeOne(store, key, limiter, now, 2);
 
     expect(result.allowed).toBe(false);
   });
@@ -141,7 +142,7 @@ describe('RedisSlidingWindowCounter', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now),
+        consumeOne(store, key, limiter, now),
       ),
     );
 
@@ -158,7 +159,7 @@ describe('RedisSlidingWindowCounter', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now, 2),
+        consumeOne(store, key, limiter, now, 2),
       ),
     );
 
@@ -174,12 +175,12 @@ describe('RedisSlidingWindowCounter', () => {
     const endOfWindow = base + WINDOW * 1000 - 1;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, endOfWindow);
+      await consumeOne(store, key, limiter, endOfWindow);
     }
 
     const startNextWindow = endOfWindow + 1;
 
-    const result = await store.consume(key, limiter, startNextWindow);
+    const result = await consumeOne(store, key, limiter, startNextWindow);
 
     expect(result.allowed).toBe(false);
   });
@@ -188,11 +189,11 @@ describe('RedisSlidingWindowCounter', () => {
     const key = 'swc-multi-window';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now);
+    await consumeOne(store, key, limiter, now);
 
     const muchLater = now + WINDOW * 1000 * 5;
 
-    const result = await store.consume(key, limiter, muchLater);
+    const result = await consumeOne(store, key, limiter, muchLater);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(LIMIT - 1);

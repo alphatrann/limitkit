@@ -6,6 +6,7 @@ import {
   PostgresCompatible,
   PostgresStore,
 } from '../src';
+import { consumeOne } from '../test-utils';
 
 describe('PostgresFixedWindow', () => {
   const WINDOW = 5;
@@ -43,7 +44,7 @@ describe('PostgresFixedWindow', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= LIMIT; i++) {
-      const result = await store.consume(key, limiter, now + i * 500);
+      const result = await consumeOne(store, key, limiter, now + i * 500);
 
       expect(result.allowed).toBe(true);
       expect(result.limit).toBe(LIMIT);
@@ -57,10 +58,10 @@ describe('PostgresFixedWindow', () => {
     const now = 1_000_000;
 
     for (let i = 1; i <= LIMIT; i++) {
-      await store.consume(key, limiter, now + i * 500);
+      await consumeOne(store, key, limiter, now + i * 500);
     }
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     expect(result.allowed).toBe(false);
     expect(result.remaining).toBe(0);
@@ -75,12 +76,12 @@ describe('PostgresFixedWindow', () => {
     const now = 1_000_000;
 
     for (let i = 0; i < LIMIT; i++) {
-      await store.consume(key, limiter, now + i);
+      await consumeOne(store, key, limiter, now + i);
     }
 
     const afterWindow = now + WINDOW * 1000 + 10;
 
-    const result = await store.consume(key, limiter, afterWindow);
+    const result = await consumeOne(store, key, limiter, afterWindow);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(LIMIT - 1);
@@ -91,7 +92,7 @@ describe('PostgresFixedWindow', () => {
     const key = 'fixed-reset-timestamp';
     const now = 1_000_000;
 
-    const result = await store.consume(key, limiter, now);
+    const result = await consumeOne(store, key, limiter, now);
 
     const expectedWindowStart = now - (now % (WINDOW * 1000));
     const expectedReset = expectedWindowStart + WINDOW * 1000;
@@ -103,7 +104,7 @@ describe('PostgresFixedWindow', () => {
     const key = 'fixed-cost';
     const now = 1_000_000;
 
-    const result = await store.consume(key, limiter, now, 3);
+    const result = await consumeOne(store, key, limiter, now, 3);
 
     expect(result.allowed).toBe(true);
     expect(result.remaining).toBe(LIMIT - 3);
@@ -113,9 +114,9 @@ describe('PostgresFixedWindow', () => {
     const key = 'fixed-cost-reject';
     const now = 1_000_000;
 
-    await store.consume(key, limiter, now, LIMIT - 1);
+    await consumeOne(store, key, limiter, now, LIMIT - 1);
 
-    const result = await store.consume(key, limiter, now, 2);
+    const result = await consumeOne(store, key, limiter, now, 2);
 
     expect(result.allowed).toBe(false);
   });
@@ -128,7 +129,7 @@ describe('PostgresFixedWindow', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now),
+        consumeOne(store, key, limiter, now),
       ),
     );
 
@@ -147,7 +148,7 @@ describe('PostgresFixedWindow', () => {
 
     const results = await Promise.all(
       Array.from({ length: concurrency }).map(() =>
-        store.consume(key, limiter, now, 2),
+        consumeOne(store, key, limiter, now, 2),
       ),
     );
 
