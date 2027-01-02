@@ -82,18 +82,28 @@ function buildInitSql(schema: string): string {
       state_id     BIGINT PRIMARY KEY REFERENCES "${schema}".rate_limit_state (id) ON DELETE CASCADE,
       value        JSONB NOT NULL
     );
+
+    ALTER TABLE "${schema}".fixed_window_state
+      ALTER COLUMN window_start TYPE DOUBLE PRECISION;
+    ALTER TABLE "${schema}".sliding_window_counter_state
+      ALTER COLUMN window_start TYPE DOUBLE PRECISION;
+    ALTER TABLE "${schema}".shaping_leaky_bucket_state
+      ALTER COLUMN next_free_at TYPE DOUBLE PRECISION;
+    ALTER TABLE "${schema}".gcra_state
+      ALTER COLUMN tat TYPE DOUBLE PRECISION;
   `;
 }
 
 /**
  * Idempotently creates the `@limitkit/postgres` schema and tables.
  *
- * Convenience for quick starts, local dev, and tests -- mirrors
- * `sql/001_init.sql`. Production users should prefer their own migration
- * pipeline (Flyway, node-pg-migrate, Prisma migrate, ...) pointed at that
- * file instead.
+ * Convenience for quick starts, local dev, and tests -- runs the same
+ * statements as the files in `sql/`. Production users should prefer their own
+ * migration pipeline (Flyway, node-pg-migrate, Prisma migrate, ...) pointed at
+ * those files instead.
  *
- * Safe to call multiple times.
+ * Safe to call multiple times. Upgrades a schema created by an older version and
+ * keeps its state.
  */
 export async function initSchema(
   pool: PostgresPoolLike,

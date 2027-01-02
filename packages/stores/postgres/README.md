@@ -26,7 +26,7 @@ import { Pool } from 'pg';
 const pool = new Pool();
 
 // Convenience for quick starts / local dev / tests. Production users should
-// prefer their own migration pipeline pointed at sql/001_init.sql instead.
+// prefer their own migration pipeline pointed at the files in sql/ instead.
 await initSchema(pool);
 
 const limiter = new RateLimiter({
@@ -97,7 +97,9 @@ WHERE id IN (
 
 ## Schema provisioning
 
-`sql/001_init.sql` (shipped in the published package) is the canonical DDL. Point your own migration tool (Flyway, node-pg-migrate, Prisma migrate, ...) at it directly if you'd rather not use `initSchema()`.
+The numbered files in `sql/` (shipped in the published package) are the canonical DDL. If you'd rather not use `initSchema()`, run them in order with your own migration tool (Flyway, node-pg-migrate, Prisma migrate, ...).
+
+**Upgrading from 1.x:** run `sql/002_fractional_timestamps.sql`, or call `initSchema()` again. It keeps existing state. Without it, a policy whose timing isn't a whole number of milliseconds, such as `shapingLeakyBucket({ capacity: 100, leakRate: 3 })`, makes `consume()` throw.
 
 ```ts
 import { initSchema } from '@limitkit/postgres';

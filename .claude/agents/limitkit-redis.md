@@ -19,7 +19,7 @@ You own `packages/stores/redis`. Each algorithm has one Lua script, and a reques
 
 - The Lua is a hand-written copy of the reducers in `packages/core/src/kernel`. Compare the two on every algorithm change, including rounding and `resetAt`.
 - The scripts don't check for a `cost` above the limit. Each built-in `getLuaArgs` calls `assertCostWithinLimit` first, to match the kernel's `BadArgumentsException`. A new algorithm needs that call too.
-- Scripts return `{allowed, remaining, resetAt, availableAt}`, with `0` meaning no `availableAt`. Lua numbers are truncated to integers on the way out, so round on purpose.
+- Scripts return `{allowed, remaining, resetAt, availableAt}`, with `0` meaning no `availableAt`. Lua numbers are truncated to integers on the way out, so round on purpose. Round only replies and `PEXPIRE` / `PX` values, which must be whole. Never round stored state: a rounded timestamp changes how many requests fit.
 - `getLuaArgs` appends `'0'` only for a peek. With that flag a script writes nothing: no `HSET`, `ZADD`, `INCR`, eviction, or `PEXPIRE`.
 - A multi-op `consume` depends on that flag too: it runs every op's script as a peek, evaluates the gate, then runs the charged ones again to write.
 - `charge` in the batch script is a hand-written copy of core's `opsToCharge`. Change both together. An op can appear in the gate twice, when rules share a bucket, and must still be written once.

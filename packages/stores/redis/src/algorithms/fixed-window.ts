@@ -125,7 +125,7 @@ export class RedisFixedWindow extends FixedWindow implements RedisCompatible {
     -- Persist state
     if shouldConsume then
       redis.call("HSET", key, "start", windowStart, "count", count)
-      redis.call("PEXPIRE", key, window)
+      redis.call("PEXPIRE", key, math.ceil(window))
     end
 
     local remaining = limit - count

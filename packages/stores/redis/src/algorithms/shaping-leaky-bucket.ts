@@ -99,10 +99,11 @@ export class RedisShapingLeakyBucket
 
     if queueSize + cost > capacity then
       local reset = now + math.ceil(queueSize / leakRate * 1000)
-      return {0, 0, reset, nextFreeAt}
+      return {0, 0, reset, math.ceil(nextFreeAt)}
     end
 
-    nextFreeAt = nextFreeAt + math.ceil(cost / leakRate * 1000)
+    -- keep the fraction: rounding here would shrink the bucket
+    nextFreeAt = nextFreeAt + cost / leakRate * 1000
 
     if shouldConsume then
       redis.call("HSET", key, "nextFreeAt", nextFreeAt)
@@ -114,7 +115,7 @@ export class RedisShapingLeakyBucket
     local remaining = math.max(0, math.floor(capacity - queueSize))
     local reset = now + math.ceil(queueSize / leakRate * 1000)
 
-    return {1, remaining, reset, nextFreeAt}
+    return {1, remaining, reset, math.ceil(nextFreeAt)}
   `;
 
   get limit(): number {

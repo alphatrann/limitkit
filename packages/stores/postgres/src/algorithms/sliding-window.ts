@@ -45,7 +45,7 @@ export class PostgresSlidingWindow
 
     await client.query(
       `DELETE FROM ${table} WHERE state_id = $1 AND request_at < $2`,
-      [stateId, now - windowMs],
+      [stateId, Math.ceil(now - windowMs)],
     );
 
     const { result, currentTotal } = await this.evaluate(
@@ -119,7 +119,7 @@ export class PostgresSlidingWindow
               MIN(request_at)::float8 AS oldest,
               MAX(request_at)::float8 AS newest
        FROM ${table} WHERE state_id = $1 AND request_at >= $2`,
-      [stateId, now - windowMs],
+      [stateId, Math.ceil(now - windowMs)],
     );
 
     const { total, oldest, newest } = agg.rows[0];

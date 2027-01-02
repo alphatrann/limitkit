@@ -82,7 +82,7 @@ export class RedisGCRA extends GCRA implements RedisCompatible {
     local allowAt = tat - burstTolerance
 
     if now < allowAt then
-      return {0, 0, tat, allowAt}
+      return {0, 0, math.ceil(tat), math.ceil(allowAt)}
     end
 
     tat = math.max(now, tat) + cost * interval
@@ -90,9 +90,9 @@ export class RedisGCRA extends GCRA implements RedisCompatible {
     local remaining = math.max(0, math.floor((burstTolerance - backlog) / interval) + 1)
 
     if shouldConsume then
-      redis.call("SET", key, tat, "PX", burst * interval)
+      redis.call("SET", key, tat, "PX", math.ceil(burst * interval))
     end
-    return {1, remaining, tat, 0}
+    return {1, remaining, math.ceil(tat), 0}
   `;
 
   get limit(): number {
